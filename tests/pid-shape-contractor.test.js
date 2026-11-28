@@ -165,6 +165,15 @@ test('a flow arrow piped 9 pt to a WIDGET: the arrow and the pipe come off, the 
   assert.equal(r.shapes.length, 1);
   assert.ok(r.shapes[0].box[0] >= 108.5, 'the WIDGET alone: ' + JSON.stringify(r.shapes[0].box));
 });
+test('Mott 4002: a valve, its pipe running through a flow arrow, and the next valve on the arrow tip are two shapes; the arrow belongs to the pipe', () => {
+  const r = split([...place(WID, { x: 60, y: 94 }), line([84, 100, 100, 100]), ...flow(100, 100, 'r'), ...place(WID, { x: 100, y: 94 })]);
+  assert.equal(r.shapes.length, 2, JSON.stringify(r.shapes.map(s => s.box)));
+  assert.ok(r.shapes.some(s => s.box[2] <= 85) && r.shapes.some(s => s.box[0] >= 99.5), JSON.stringify(r.shapes.map(s => s.box)));
+});
+test('an arrow inside the shape its tip touches stays part of it, and a group of several arrows is left alone', () => {
+  const r = split([loop([[85, 85], [115, 85], [115, 115], [85, 115]]), ...flow(115, 100, 'r'), line([70, 100, 115, 100])]);
+  assert.equal(r.shapes.length, 1);
+});
 test('a filled bowtie (near equal-sided triangles tip to tip) is no pair of flow arrows: it stays a shape', () => {
   const r = split([line([0, 100, 86, 100]), ...flow(100, 100, 'r', { len: 14, half: 7 }), ...flow(100, 100, 'l', { len: 14, half: 7 }), line([114, 100, 200, 100])]);
   assert.equal(r.shapes.length, 1);
