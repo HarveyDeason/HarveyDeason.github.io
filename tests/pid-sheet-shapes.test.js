@@ -464,3 +464,18 @@ test('lone strokes repeated between two lines far apart (parts of symbols down a
   const r = R.sheetShapes(paths, { ...OPT, longRun: 150 });
   assert.equal(r.lines.filter(l => l.kind === 'hatch').length, 0);
 });
+
+// A short stretch of lagging (SP51 rev C03): two dashed lines 11.3 apart with only two diagonal strokes between them.
+const dashedAt = y => Array.from({ length: 7 }, (_, k) => line([100 + 5.9 * k, y, 104.2 + 5.9 * k, y]));
+const twoStrokes = [line([101, 111.3, 112.3, 100]), line([113, 111.3, 124.3, 100])];
+
+test('lagging with only two strokes between two dashed lines is hatch, and no shape', () => {
+  const r = R.sheetShapes([...dashedAt(100), ...dashedAt(111.3), ...twoStrokes], { ...OPT, longRun: 150 });
+  assert.equal(r.shapes.length, 0, JSON.stringify(r.shapes.map(x => x.box)));
+  assert.equal(r.lines.filter(l => l.kind === 'hatch').reduce((n, l) => n + l.pieces.length, 0), 2);
+});
+
+test('two strokes between two solid lines are not taken as hatch (the dashed lines are what mark lagging)', () => {
+  const r = R.sheetShapes([line([100, 100, 150, 100]), line([100, 111.3, 150, 111.3]), ...twoStrokes], { ...OPT, longRun: 150 });
+  assert.equal(r.lines.filter(l => l.kind === 'hatch').length, 0);
+});

@@ -95,3 +95,31 @@ test('the same marked line with a free end, or with marks too big or no spine, i
   const zig = []; for (let k = 0; k < 8; k++) zig.push(seg(398 + (k % 2 ? 5 : -5), 520 + k * 5, 398 + (k % 2 ? -5 : 5), 525 + k * 5, 3));
   assert.deepEqual(pipeworkPieces([...zig, BUBBLE_RING], zig.map((_, i) => i), [CAPILLARY_VALVE], 13, [zig.length]), []); // a zigzag (a hose) has no spine
 });
+
+// A small mark on a line (the E of an electrical line, drawn italic): four short strokes crossing a line that belongs to other ink.
+const eGlyph = (x, y) => [seg(x + 3.5, y, x, y + 0.1, 5), seg(x + 0.2, y, x - 1.3, y + 6.8, 5), seg(x - 1.3, y + 6.8, x - 1.3, y + 6.9, 5), seg(x - 1.3, y + 6.9, x + 2.2, y + 6.8, 5)];
+const LINE_X = seg(120, 133.4, 190, 133.4, 9);            // the line the mark sits on: other ink, running past the valve
+const VALVE_B = [100, 120, 124, 134];
+
+test('a small mark sitting on a line that is other ink, not touching the symbol, is a mark on the line, not linework of the symbol', () => {
+  const g = eGlyph(150, 130);
+  const S = [...g, LINE_X];
+  assert.deepEqual(pipeworkPieces(S, [0, 1, 2, 3], [VALVE_B], 14, [4]), [0, 1, 2, 3]);
+});
+
+test('the same mark with no line under it, touching the symbol itself, or too big, stays linework', () => {
+  const g = eGlyph(150, 130);
+  assert.deepEqual(pipeworkPieces(g, [0, 1, 2, 3], [VALVE_B], 14, []), []);                                   // on nothing
+  const near = eGlyph(125, 130);                                                                              // against the valve box
+  assert.deepEqual(pipeworkPieces([...near, seg(120, 133.4, 190, 133.4, 9)], [0, 1, 2, 3], [VALVE_B], 14, [4]), []);
+  const big = [seg(145, 125, 165, 125, 6), seg(165, 125, 165, 145, 6), seg(165, 145, 145, 145, 6), seg(145, 145, 145, 125, 6)];
+  assert.deepEqual(pipeworkPieces([...big, LINE_X], [0, 1, 2, 3], [VALVE_B], 14, [4]), []);
+});
+
+test('a bar or bend at the end of a line is not a mark along it: the line must run on past the mark both ways', () => {
+  const stub = seg(124, 107, 140, 107, 9);                              // a pipe, cut from the shape, ending at x = 140
+  const bar = [seg(140, 103, 140, 111, 5)];                             // a bar across its free end
+  assert.deepEqual(pipeworkPieces([...bar, stub], [0], [VALVE], 24, [1]), []);
+  const mid = [seg(132, 103, 132, 111, 5)];                             // the same bar part way along it
+  assert.deepEqual(pipeworkPieces([...mid, stub], [0], [VALVE], 24, [1]), [0]);
+});
