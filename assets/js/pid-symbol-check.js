@@ -1417,6 +1417,9 @@ const PIPE_TOTAL = 1;       // one run of pipework is at least this many times t
 const PIPE_SIDE = 10;       // points: the yardstick when the symbol's size is not known
 const PIPE_SPINE_OFF = 2;     // points: the pieces of a marked line's spine lie within this of its middle
 const PIPE_MARK_REACH = 6;    // points: the marks along such a line reach no further than this from the spine
+const PIPE_MARK_MAX = 8.5;      // points: a mark on a line (the E of an electrical line) is no bigger than this each way
+const PIPE_MARK_MARGIN = 3;    // points: a line carrying a mark runs on at least this far past it each way
+const PIPE_MARK_GAP = 2;       // points: pieces of one line this close end to end are one line
 const PIPE_MAX = 600;       // pieces: a shape with more unexplained pieces than this is not looked at
 
 /**
@@ -1525,6 +1528,36 @@ export function pipeworkPieces(S, pieces, boxes, side, others) {
       const endsAt = [t0, t1].map(t => { const piece = spine.find(i => along(i).some(v => Math.abs(v - t) < 0.01)); const e = along(piece).findIndex(v => Math.abs(v - t) < 0.01); return [S[piece][e * 2], S[piece][e * 2 + 1]]; });
       if (!endsAt.every(([x, y]) => bx.some(b => near(x, y, b)) || beyond.some(j => distToSeg([x, y], S[j]) <= PIPE_JOIN + 0.4))) continue;
       for (const i of c) out.add(i);
+    }
+    // A small mark on a line that is other ink (the E of an electrical line, drawn on the line), standing clear of the symbol: a mark on the line.
+    const left = idx.filter(i => !out.has(i));
+    const par3 = left.map((_, k) => k), find3 = k => { while (par3[k] !== k) { par3[k] = par3[par3[k]]; k = par3[k]; } return k; };
+    for (let a = 0; a < left.length; a++) {
+      for (let b = a + 1; b < left.length; b++) {
+        const P = S[left[a]], Q = S[left[b]];
+        if (distToSeg([P[0], P[1]], Q) <= PIPE_JOIN || distToSeg([P[2], P[3]], Q) <= PIPE_JOIN || distToSeg([Q[0], Q[1]], P) <= PIPE_JOIN || distToSeg([Q[2], Q[3]], P) <= PIPE_JOIN || segsCross(P, Q)) par3[find3(a)] = find3(b);
+      }
+    }
+    const marks3 = new Map();
+    left.forEach((i, k) => { const r = find3(k); if (!marks3.has(r)) marks3.set(r, []); marks3.get(r).push(i); });
+    for (const c of marks3.values()) {
+      const xs = c.flatMap(i => [S[i][0], S[i][2]]), ys = c.flatMap(i => [S[i][1], S[i][3]]);
+      const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+      if (Math.max(w, h) > PIPE_MARK_MAX) continue;
+      const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      if (bx.some(b => box[2] >= b[0] - PIPE_TOUCH && box[0] <= b[2] + PIPE_TOUCH && box[3] >= b[1] - PIPE_TOUCH && box[1] <= b[3] + PIPE_TOUCH)) continue;   // against the symbol: its own
+      // On a line that runs on past the mark both ways: a bar at a pipe's end, or a bend at a stub's end, is no mark along a line.
+      const centre = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+      const onLine = beyond.some(j => {
+        if (!c.some(i => segsCross(S[i], S[j]) || distToSeg([S[i][0], S[i][1]], S[j]) <= PIPE_JOIN || distToSeg([S[i][2], S[i][3]], S[j]) <= PIPE_JOIN)) return false;
+        const L0 = Math.hypot(S[j][2] - S[j][0], S[j][3] - S[j][1]);
+        if (!(L0 > 0)) return false;
+        const u = [(S[j][2] - S[j][0]) / L0, (S[j][3] - S[j][1]) / L0];
+        const along = beyond.filter(k => { const Lk = Math.hypot(S[k][2] - S[k][0], S[k][3] - S[k][1]); return Lk > 0 && Math.abs(u[0] * (S[k][3] - S[k][1]) - u[1] * (S[k][2] - S[k][0])) / Lk <= PIPE_AXIS && distToSeg([S[k][0], S[k][1]], [S[j][0], S[j][1], S[j][2], S[j][3]]) <= PIPE_MARK_GAP + Lk && Math.abs(u[0] * (S[k][1] - S[j][1]) - u[1] * (S[k][0] - S[j][0])) <= 1; });
+        const ts = along.flatMap(k => [S[k][0] * u[0] + S[k][1] * u[1], S[k][2] * u[0] + S[k][3] * u[1]]), t = centre[0] * u[0] + centre[1] * u[1];
+        return ts.length > 0 && t - Math.min(...ts) >= PIPE_MARK_MARGIN && Math.max(...ts) - t >= PIPE_MARK_MARGIN;
+      });
+      if (onLine) for (const i of c) out.add(i);
     }
     return [...out].sort((a, b) => a - b);
   } catch {

@@ -508,6 +508,7 @@ const HATCH_MERGE_MAX = 800;        // hatch groups: past this many, groups betw
 const HATCH_LEAN_MIN = 0.45, HATCH_LEAN_MAX = 0.9;   // sin: lagging leans at about 45 degrees to its pipe (not square across it, not along it)
 const HATCH_SPACING = 1.5;           // strokes of a stretch of lagging lie within this many stroke lengths of each other
 const HATCH_PARALLEL = 0.1;          // sin: strokes of one lagging, joined across gaps, lean the same way within this
+const HATCH_MIN_DASHED = 2;            // strokes enough to make hatch between two dashed lines
 const HATCH_SAME = 0.25;        // hatch strokes' lengths agree within this share of their median (one may be cut short by a valve)
 const TAIL_MIN = 4;            // points: a straight line hanging off a shape by a free end, at least this long, is linework
 const ARROW_MAX = 16;          // points: a lone triangle on a line no longer than this is an arrowhead
@@ -879,10 +880,12 @@ export function sheetShapes(paths, options) {
       }
     }
     for (const g of hatchGroups.values()) {
-      if (g.strokes.length < HATCH_MIN) continue;
+      // Between two dashed lines (the way trace heating and lagging is bounded) two strokes are enough: a short stretch between two valves has no more.
+      const need = kind[g.pa] === 'dashed' && kind[g.pb] === 'dashed' ? HATCH_MIN_DASHED : HATCH_MIN;
+      if (g.strokes.length < need) continue;
       const med = g.strokes.map(c => c.len).sort((p, q) => p - q)[Math.floor(g.strokes.length / 2)];
       const same = g.strokes.filter(c => !c.line && Math.abs(c.len - med) <= HATCH_SAME * med);
-      if (same.length < HATCH_MIN) continue;
+      if (same.length < need) continue;
       for (const c of same) asLine(c, 'hatch');
       lines.push({ kind: 'hatch', pieces: same.flatMap(c => c.m).sort((p, q) => p - q) });
       for (const j of g.sides) if (chainOf[j] >= 0 && !chains[chainOf[j]].line) asNewLine(chains[chainOf[j]], 'run');
