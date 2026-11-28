@@ -1403,6 +1403,93 @@ export function sweepSymbols(input) {
   }
 }
 
+// ── Pipework left over ───────────────────────────────────────────────────
+// A shape is often joined to the pipework around it: a valve's branch, the stub from a flange to the next symbol, a tie-in
+// marker's line down to the pipe, a dot where lines meet. These are shorter than the splitter's long run, so they stay in the
+// shape and it reads as having "extra linework". Unexplained ink that is only pipework (straight lines along the page's
+// axes, making no closed outline, with junction dots) and leads from a found symbol is pipe, not linework the symbol draws.
+
+const PIPE_DOT = 4.5;       // points: a joined bit of ink no bigger than this, on pipework or touching a symbol, is a junction dot
+const PIPE_AXIS = 0.08;     // a pipe piece strays off the page's axes by at most this share of its length
+const PIPE_JOIN = 0.6;      // points: pieces this near are joined
+const PIPE_TOUCH = 1.5;     // points: pipework this near a found symbol's box leads from it
+const PIPE_TOTAL = 1;       // one run of pipework is at least this many times the symbol's longest side (a stub shorter is the symbol's own)
+const PIPE_SIDE = 10;       // points: the yardstick when the symbol's size is not known
+const PIPE_MAX = 600;       // pieces: a shape with more unexplained pieces than this is not looked at
+
+/**
+ * Which of a shape's unexplained pieces are pipework. S: the splitter's segments [x0, y0, x1, y1, length, path]; pieces: indices into S
+ * to judge; boxes: the found symbols' boxes in the shape; side: the longest side of the largest symbol body; others: indices into S of the
+ * ink that is not this shape's (neighbouring symbols, pipe runs). Pipework runs on to something at each end (a found symbol, other ink,
+ * or another piece of itself): a line that ends in free air (a valve's handle, a stem with a bar across it) is the symbol's own linework.
+ * Returns indices, ascending.
+ */
+export function pipeworkPieces(S, pieces, boxes, side, others) {
+  try {
+    if (!Array.isArray(S) || !Array.isArray(pieces) || !Array.isArray(boxes)) return [];
+    const idx = [...new Set(pieces)].filter(i => Number.isInteger(i) && i >= 0 && i < S.length && Array.isArray(S[i]) && S[i].slice(0, 4).every(isNum)).sort((a, b) => a - b);
+    const bx = boxes.filter(b => Array.isArray(b) && b.length === 4 && b.every(isNum));
+    if (!idx.length || !bx.length || idx.length > PIPE_MAX) return [];
+    const yard = isNum(side) && side > 0 ? side : PIPE_SIDE;
+    const beyond = Array.isArray(others) ? others.filter(i => Number.isInteger(i) && i >= 0 && i < S.length && Array.isArray(S[i]) && S[i].slice(0, 4).every(isNum)) : [];
+    const lenOf = i => Math.hypot(S[i][2] - S[i][0], S[i][3] - S[i][1]);
+    const boxOf = c => {
+      const xs = c.flatMap(i => [S[i][0], S[i][2]]), ys = c.flatMap(i => [S[i][1], S[i][3]]);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    };
+    const axial = i => { const L = lenOf(i); return L < 0.3 || Math.min(Math.abs(S[i][2] - S[i][0]), Math.abs(S[i][3] - S[i][1])) <= PIPE_AXIS * L; };
+    // Each drawn path is judged on its own: a dot, a run of straight lines along the axes, or something else (which neither joins the
+    // pipework nor stops it being pipework: a ring touching a pipe is not the pipe's).
+    const byPath = new Map();
+    for (const i of idx) { const k = isNum(S[i][5]) ? 'p' + S[i][5] : 'i' + i; if (!byPath.has(k)) byPath.set(k, []); byPath.get(k).push(i); }
+    const dots = [], lines = [];
+    for (const g of byPath.values()) {
+      const b = boxOf(g);
+      if (Math.max(b[2] - b[0], b[3] - b[1]) <= PIPE_DOT) dots.push(g);
+      else if (g.every(axial) && g.some(i => lenOf(i) >= 0.3)) lines.push(...g);
+    }
+    // Components of the straight lines: pieces joined end to end (or an end on another piece).
+    const parent = lines.map((_, k) => k);
+    const find = k => { while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; };
+    for (let a = 0; a < lines.length; a++) {
+      for (let b = a + 1; b < lines.length; b++) {
+        const P = S[lines[a]], Q = S[lines[b]];
+        if (distToSeg([P[0], P[1]], Q) <= PIPE_JOIN || distToSeg([P[2], P[3]], Q) <= PIPE_JOIN || distToSeg([Q[0], Q[1]], P) <= PIPE_JOIN || distToSeg([Q[2], Q[3]], P) <= PIPE_JOIN) parent[find(a)] = find(b);
+      }
+    }
+    const comps = new Map();
+    lines.forEach((i, k) => { const r = find(k); if (!comps.has(r)) comps.set(r, []); comps.get(r).push(i); });
+    const near = (x, y, b) => x >= b[0] - PIPE_TOUCH && x <= b[2] + PIPE_TOUCH && y >= b[1] - PIPE_TOUCH && y <= b[3] + PIPE_TOUCH;
+    const leads = c => c.some(i => bx.some(b => near(S[i][0], S[i][1], b) || near(S[i][2], S[i][3], b)));
+    const isPipe = c => {
+      const real = c.filter(i => lenOf(i) >= 0.3);
+      // No closed outline: as many pieces as corners would close a loop (end points that meet are one corner).
+      const nodes = [];
+      const node = (x, y) => { let k = nodes.findIndex(n => Math.hypot(n[0] - x, n[1] - y) <= PIPE_JOIN); if (k < 0) { k = nodes.length; nodes.push([x, y]); } return k; };
+      for (const i of real) { node(S[i][0], S[i][1]); node(S[i][2], S[i][3]); }
+      if (!real.length || real.length > nodes.length - 1) return false;
+      if (!(real.reduce((m, i) => m + lenOf(i), 0) >= PIPE_TOTAL * yard && leads(real))) return false;
+      // Every end runs on to something: a found symbol, other ink, or another piece of the run (a branch meeting it part way).
+      for (const i of real) {
+        for (const [x, y] of [[S[i][0], S[i][1]], [S[i][2], S[i][3]]]) {
+          const held = real.some(j => j !== i && distToSeg([x, y], S[j]) <= PIPE_JOIN) || bx.some(b => near(x, y, b)) || beyond.some(j => distToSeg([x, y], S[j]) <= PIPE_JOIN + 0.4) || dots.some(g => g.some(j => distToSeg([x, y], S[j]) <= PIPE_DOT / 2));
+          if (!held) return false;
+        }
+      }
+      return true;
+    };
+    const out = new Set();
+    for (const c of comps.values()) if (isPipe(c)) for (const i of c) out.add(i);
+    // A dot joined to pipework that was taken, or touching a symbol, is a junction dot.
+    for (const c of dots) {
+      if (leads(c) || c.some(i => [...out].some(j => distToSeg([S[i][0], S[i][1]], S[j]) <= PIPE_JOIN + 1 || distToSeg([S[i][2], S[i][3]], S[j]) <= PIPE_JOIN + 1))) for (const i of c) out.add(i);
+    }
+    return [...out].sort((a, b) => a - b);
+  } catch {
+    return [];
+  }
+}
+
 // ── Whole shapes (phase 3) ────────────────────────────────────────────────
 // Is each drawn shape the standard symbol, all of it? The sweep finds
 // symbols; sheetShapes cuts the ink into shapes. Here every shape is held
@@ -3068,6 +3155,20 @@ export function judgeShapes(ctx) {
         for (const k of kept) if (k.role === 'attachment' && k.h.p.operator !== true && pipeLines(k.h.p)) for (const i of cutPipe(S, f.pieces, k.h, f.marked)) run.add(i);
         if (run.size) {
           const P = inkOf(fr, [...run]);
+          for (let i = 0; i < mask.data.length; i++) if (P.data[i]) mask.data[i] = 1;
+          explained = coverage(judgedInk(), mask, skip);
+        }
+      }
+
+      // Pipework joined to the shape (a branch, the stub from a flange, a tie-in marker's line, a junction dot) is not linework the symbol draws.
+      if (explained < cfg.shapeExplained && kept.some(k => !k.op)) {
+        const side = Math.max(0, ...kept.filter(k => !k.op).map(k => { const b = placedBox(k.h); return Math.max(b[2] - b[0], b[3] - b[1]); }));
+        const mine = new Set(f.pieces), around = [f.box[0] - 3, f.box[1] - 3, f.box[2] + 3, f.box[3] + 3];
+        const others = [];
+        S.forEach((q, i) => { if (!mine.has(i) && Math.max(q[0], q[2]) >= around[0] && Math.min(q[0], q[2]) <= around[2] && Math.max(q[1], q[3]) >= around[1] && Math.min(q[1], q[3]) <= around[3]) others.push(i); });
+        const pw = pipeworkPieces(S, f.pieces.filter(i => pieceOn(S[i], mask) < 0.8), kept.map(k => placedBox(k.h)), side, others);
+        if (pw.length) {
+          const P = inkOf(fr, pw);
           for (let i = 0; i < mask.data.length; i++) if (P.data[i]) mask.data[i] = 1;
           explained = coverage(judgedInk(), mask, skip);
         }
