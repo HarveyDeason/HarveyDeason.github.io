@@ -400,6 +400,12 @@ async function main() {
     const ps = Number.isFinite(result.printScale) ? Math.round(result.printScale * 100) : 100;
     const area = result.drawingArea && result.drawingArea.found ? 'frame found' : 'frame not found, page edge used';
     console.log(`  marks: ${n('standard')} standard · ${n('not-standard')} not to standard · ${n('not-identified')} not identified · Read from: ${result.readFrom === 'line-pieces' ? 'line pieces' : 'drawn paths'}${ps < 95 || ps > 105 ? ` · Printed at ${ps}% of full size` : ''} · Drawing area: ${area}`);
+    if (opts.verbose) {
+      for (const x of result.shapes.filter(v => v.verdict === 'not-standard' || v.verdict === 'not-identified')) {
+        const b = Array.isArray(x.box) ? x.box.map(v => Math.round(v * 10) / 10).join(', ') : '';
+        console.log(`    ${x.verdict === 'not-standard' ? 'not to standard' : 'not identified'}  [${b}]  ${JSON.stringify(Object.fromEntries(Object.entries(x).filter(([k]) => !['box', 'verdict', 'ink', 'strokes', 'paths', 'lines'].includes(k)))).slice(0, 900)}`);
+      }
+    }
   }
   if (opts['shapes-out']) {
     try { await fs.writeFile(opts['shapes-out'], JSON.stringify({ sheet: path.basename(opts.file), page: { w: sheet.width, h: sheet.height, rotate: sheet.rotate }, shapes: sh.shapes })); }
