@@ -1251,7 +1251,15 @@ export function sheetShapes(paths, options) {
       for (const sub of components(left, new Set([...arrow, ...pipe])).list) {
         if (!sub.some(i => adj[i].some(j => arrow.has(j)))) continue;
         const sb = boxOfSegs(S, sub), oneLine = chainOf[sub[0]] >= 0 && sub.every(i => chainOf[i] === chainOf[sub[0]]);
-        if (longSide(sb) >= o.minSide && !oneLine) return null;
+        if (longSide(sb) >= o.minSide && !oneLine) {
+          // An in-line valve standing on the arrow's tip, with the pipe running into the arrow's other side: the arrow is the pipe's flow arrow
+          // (Mott 4002: a valve, its pipe, a flow arrow, then the next valve), not a part of the valve. The valve touches nothing of the arrow but its tip.
+          const tips = arrowsIn.map(u => u.tip);
+          // An arrow standing inside the box of what it touches (a catchpot's own arrow in its U) is that symbol's.
+          const inside = arrowsIn.some(u => u.box[0] >= sb[0] - NEAR && u.box[2] <= sb[2] + NEAR && u.box[1] >= sb[1] - NEAR && u.box[3] <= sb[3] + NEAR);
+          const tipOnly = arrowsIn.length === 1 && pipe.size > 0 && !inside && sub.every(i => adj[i].every(j => !arrow.has(j) || tips.some(t => ptSeg(t[0], t[1], S[i]) <= 1)));
+          if (!tipOnly) return null;
+        }
       }
       return { arrow: [...arrow], pipe: [...pipe], rest: g.filter(i => !arrow.has(i) && !pipe.has(i)) };
     };
