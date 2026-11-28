@@ -70,3 +70,28 @@ test('only the pieces asked about are judged, and hostile input gives none', () 
   assert.deepEqual(pipeworkPieces(S, [0, 1], [VALVE], NaN, [3]), [0, 1]);   // no usable symbol size: a small default stands in
   assert.deepEqual(pipeworkPieces(S, [0, 1], [VALVE], SIDE, 'x'), []);      // no usable "other ink": nothing is known to be joined
 });
+
+// An electrical or instrument line: a straight spine with small marks along it (the E ticks), drawn as one path, from a bubble to a valve.
+const eLine = (x, y0, y1, k = 3) => {
+  const out = [];
+  for (let y = y0; y < y1 - 1; y += 7) out.push(seg(x, y, x + 0.1, Math.min(y + 7, y1), k));
+  for (let y = y0 + 4; y < y1 - 6; y += 14) { out.push(seg(x + 3, y, x - 4, y + 1.5, k)); out.push(seg(x - 4, y + 1.5, x - 4, y + 5, k)); }   // an E-like mark across the spine
+  return out;
+};
+const CAPILLARY_VALVE = [393, 560, 406, 585];   // the valve it runs down to
+const BUBBLE_RING = seg(380, 520, 416, 520, 7);  // the bubble's lowest edge it starts from
+
+test('a straight line with small marks along it, running from one symbol to another, is a line (an electrical line), not linework of the symbol', () => {
+  const marked = eLine(398, 520, 560);
+  const S = [...marked, BUBBLE_RING];
+  assert.deepEqual(pipeworkPieces(S, marked.map((_, i) => i), [CAPILLARY_VALVE], 13, [S.length - 1]), marked.map((_, i) => i));
+});
+
+test('the same marked line with a free end, or with marks too big or no spine, is left as linework', () => {
+  const marked = eLine(398, 520, 560);
+  assert.deepEqual(pipeworkPieces(marked, marked.map((_, i) => i), [CAPILLARY_VALVE], 13, []), []);                     // nothing at the top end
+  const big = [...eLine(398, 520, 560), seg(398, 540, 420, 540, 3), seg(420, 540, 420, 560, 3)];                          // a box-like part hanging off it
+  assert.deepEqual(pipeworkPieces([...big, BUBBLE_RING], big.map((_, i) => i), [CAPILLARY_VALVE], 13, [big.length]), []);
+  const zig = []; for (let k = 0; k < 8; k++) zig.push(seg(398 + (k % 2 ? 5 : -5), 520 + k * 5, 398 + (k % 2 ? -5 : 5), 525 + k * 5, 3));
+  assert.deepEqual(pipeworkPieces([...zig, BUBBLE_RING], zig.map((_, i) => i), [CAPILLARY_VALVE], 13, [zig.length]), []); // a zigzag (a hose) has no spine
+});

@@ -504,6 +504,10 @@ const DASH_GAP_MAX = 5;         // points: the widest gap between two dashes of 
 const DASH_LEN_MAX = 12;        // points: the longest dash
 const DASH_EVEN = 0.3;          // each gap within this share of the median gap
 const HATCH_TOL = 1;            // points: a hatch stroke's ends lie this close to its two runs
+const HATCH_MERGE_MAX = 800;        // hatch groups: past this many, groups between the same two lines are not merged
+const HATCH_LEAN_MIN = 0.45, HATCH_LEAN_MAX = 0.9;   // sin: lagging leans at about 45 degrees to its pipe (not square across it, not along it)
+const HATCH_SPACING = 1.5;           // strokes of a stretch of lagging lie within this many stroke lengths of each other
+const HATCH_PARALLEL = 0.1;          // sin: strokes of one lagging, joined across gaps, lean the same way within this
 const HATCH_SAME = 0.25;        // hatch strokes' lengths agree within this share of their median (one may be cut short by a valve)
 const TAIL_MIN = 4;            // points: a straight line hanging off a shape by a free end, at least this long, is linework
 const ARROW_MAX = 16;          // points: a lone triangle on a line no longer than this is an arrowhead
@@ -815,9 +819,65 @@ export function sheetShapes(paths, options) {
       const fa = col.find(a), fb = col.find(b);
       const hk = Math.min(fa, fb) + ':' + Math.max(fa, fb);
       let g = hatchGroups.get(hk);
-      if (!g) hatchGroups.set(hk, g = { strokes: [], sides: new Set() });
+      if (!g) hatchGroups.set(hk, g = { strokes: [], sides: new Set(), pa: a, pb: b });
       g.strokes.push(ch); g.sides.add(a); g.sides.add(b);
     });
+    // Lagging is broken wherever a symbol interrupts the pipe, leaving each stretch only two or three strokes between the same two sides
+    // (the sides' pieces are further apart than a dash gap, so they are separate families). Strokes between the same two straight lines
+    // are one hatch, however many gaps lie along them (SP51 and Mott lagging running past valves).
+    const sameLine = (i, j) => sinBetween(units[i], units[j]) <= COL_SIN && ptLine(S[j][0], S[j][1], S[i], units[i]) <= COL_OFF && ptLine(S[j][2], S[j][3], S[i], units[i]) <= COL_OFF
+      && ptLine(S[i][0], S[i][1], S[j], units[j]) <= COL_OFF && ptLine(S[i][2], S[i][3], S[j], units[j]) <= COL_OFF;
+    // A group already makes a hatch alone when HATCH_MIN of its strokes are like-sized. Only the groups that do not are joined (with the strokes of
+    // another group between the same two lines), and only strokes that lean as lagging does are taken from them: a group that already qualified is untouched.
+    const likeCount = strokes => {
+      if (!strokes.length) return 0;
+      const med = strokes.map(c => c.len).sort((p, q) => p - q)[Math.floor(strokes.length / 2)];
+      return strokes.filter(c => !c.line && Math.abs(c.len - med) <= HATCH_SAME * med).length;
+    };
+    if (hatchGroups.size > 1 && hatchGroups.size <= HATCH_MERGE_MAX) {
+      const all = [...hatchGroups.entries()], rep = all.map((_, k) => k);
+      const top = k => { while (rep[k] !== k) { rep[k] = rep[rep[k]]; k = rep[k]; } return k; };
+      // A stretch of lagging has at least two strokes close together (a lone stroke between two lines is a bit of a symbol, repeated down a sheet).
+      const midOf = c => [(c.ends[0][0] + c.ends[1][0]) / 2, (c.ends[0][1] + c.ends[1][1]) / 2];
+      const tight = g => {
+        if (g.strokes.length < 2) return false;
+        const along = g.strokes.map(c => { const m = midOf(c), u = units[g.pa]; return m[0] * u[0] + m[1] * u[1]; }).sort((p, q) => p - q);
+        const len = Math.max(...g.strokes.map(c => c.len));
+        return along.every((t, k) => k === 0 || t - along[k - 1] <= HATCH_SPACING * len);
+      };
+      const weak = all.map(([, g]) => likeCount(g.strokes) < HATCH_MIN), joinable = all.map(([, g], k) => !weak[k] || tight(g));
+      for (let x = 0; x < all.length; x++) {
+        for (let y = x + 1; y < all.length; y++) {
+          if ((!weak[x] && !weak[y]) || !joinable[x] || !joinable[y]) continue;
+          const A = all[x][1], B = all[y][1];
+          if ((sameLine(A.pa, B.pa) && sameLine(A.pb, B.pb)) || (sameLine(A.pa, B.pb) && sameLine(A.pb, B.pa))) rep[top(x)] = top(y);
+        }
+      }
+      const comps = new Map();
+      all.forEach((e, k) => { const r = top(k); if (!comps.has(r)) comps.set(r, []); comps.get(r).push(k); });
+      for (const ks of comps.values()) {
+        if (ks.length < 2 || !ks.some(k => weak[k])) continue;
+        const base = all[ks[0]][1];
+        // The strokes that lean at about 45 degrees to the pipe (a square cap across the pipe's end, drawn with the strokes, is not one).
+        const slant = c => { const q = sinBetween(c.u, units[base.pa]); return q >= HATCH_LEAN_MIN && q <= HATCH_LEAN_MAX; };
+        const eligible = ks.flatMap(k => all[k][1].strokes.filter(slant));
+        if (eligible.length < 2) continue;
+        // A cap belongs at the end of the stretch, never among the strokes (the strokes of a bowtie valve repeated down a sheet have their square
+        // strokes between the leaning ones).
+        const everyStroke = ks.flatMap(k => all[k][1].strokes).map(c => { const m = midOf(c), u = units[base.pa]; return { c, t: m[0] * u[0] + m[1] * u[1] }; }).sort((p, q) => p.t - q.t);
+        if (everyStroke.some((e, k) => !slant(e.c) && k !== 0 && k !== everyStroke.length - 1)) continue;
+        // Between the same two lines they must all lean the same way: a hose's saw-tooth has strokes crossing the others, and is no lagging.
+        if (!eligible.every(c => sinBetween(c.u, eligible[0].u) <= HATCH_PARALLEL)) continue;
+        const g = { strokes: [], sides: new Set(), pa: base.pa, pb: base.pb };
+        for (const k of ks) {
+          const src = all[k][1];
+          for (const c of src.strokes) if (slant(c)) g.strokes.push(c);
+          for (const j of src.sides) g.sides.add(j);
+          hatchGroups.delete(all[k][0]);
+        }
+        hatchGroups.set('m' + ks[0], g);
+      }
+    }
     for (const g of hatchGroups.values()) {
       if (g.strokes.length < HATCH_MIN) continue;
       const med = g.strokes.map(c => c.len).sort((p, q) => p - q)[Math.floor(g.strokes.length / 2)];
