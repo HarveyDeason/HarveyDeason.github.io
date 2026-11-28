@@ -1415,6 +1415,8 @@ const PIPE_JOIN = 0.6;      // points: pieces this near are joined
 const PIPE_TOUCH = 1.5;     // points: pipework this near a found symbol's box leads from it
 const PIPE_TOTAL = 1;       // one run of pipework is at least this many times the symbol's longest side (a stub shorter is the symbol's own)
 const PIPE_SIDE = 10;       // points: the yardstick when the symbol's size is not known
+const PIPE_SPINE_OFF = 2;     // points: the pieces of a marked line's spine lie within this of its middle
+const PIPE_MARK_REACH = 6;    // points: the marks along such a line reach no further than this from the spine
 const PIPE_MAX = 600;       // pieces: a shape with more unexplained pieces than this is not looked at
 
 /**
@@ -1483,6 +1485,46 @@ export function pipeworkPieces(S, pieces, boxes, side, others) {
     // A dot joined to pipework that was taken, or touching a symbol, is a junction dot.
     for (const c of dots) {
       if (leads(c) || c.some(i => [...out].some(j => distToSeg([S[i][0], S[i][1]], S[j]) <= PIPE_JOIN + 1 || distToSeg([S[i][2], S[i][3]], S[j]) <= PIPE_JOIN + 1))) for (const i of c) out.add(i);
+    }
+    // An electrical or instrument line: one straight spine (the line itself, along an axis) with small marks along it (the E ticks), drawn as a path
+    // of its own and so left out above. From one symbol to another it is a line, not the symbol's own linework.
+    const rest = idx.filter(i => !out.has(i));
+    const par2 = rest.map((_, k) => k), find2 = k => { while (par2[k] !== k) { par2[k] = par2[par2[k]]; k = par2[k]; } return k; };
+    for (let a = 0; a < rest.length; a++) {
+      for (let b = a + 1; b < rest.length; b++) {
+        const P = S[rest[a]], Q = S[rest[b]];
+        if (distToSeg([P[0], P[1]], Q) <= PIPE_JOIN || distToSeg([P[2], P[3]], Q) <= PIPE_JOIN || distToSeg([Q[0], Q[1]], P) <= PIPE_JOIN || distToSeg([Q[2], Q[3]], P) <= PIPE_JOIN || segsCross(P, Q)) par2[find2(a)] = find2(b);
+      }
+    }
+    const groups2 = new Map();
+    rest.forEach((i, k) => { const r = find2(k); if (!groups2.has(r)) groups2.set(r, []); groups2.get(r).push(i); });
+    for (const c of groups2.values()) {
+      if (c.length < 3) continue;
+      const vert = c.filter(i => lenOf(i) >= 3 && Math.abs(S[i][2] - S[i][0]) <= PIPE_AXIS * lenOf(i)), horiz = c.filter(i => lenOf(i) >= 3 && Math.abs(S[i][3] - S[i][1]) <= PIPE_AXIS * lenOf(i));
+      const up = vert.reduce((m, i) => m + lenOf(i), 0) >= horiz.reduce((m, i) => m + lenOf(i), 0);
+      const cands = up ? vert : horiz;
+      if (!cands.length) continue;
+      const across = i => (up ? (S[i][0] + S[i][2]) / 2 : (S[i][1] + S[i][3]) / 2);
+      const along = i => (up ? [S[i][1], S[i][3]] : [S[i][0], S[i][2]]);
+      // The spine: the aligned pieces carrying the most length (a mark's own short stem is no spine).
+      let best = null;
+      for (const i of cands) {
+        const set = cands.filter(j => Math.abs(across(j) - across(i)) <= PIPE_SPINE_OFF), len = set.reduce((m, j) => m + lenOf(j), 0);
+        if (!best || len > best.len) best = { set, len };
+      }
+      const spine = best.set;
+      const ts = spine.flatMap(along), t0 = Math.min(...ts), t1 = Math.max(...ts);
+      const all2 = c.flatMap(along), reach = Math.max(...all2) - Math.min(...all2);
+      const line = spine.map(across).sort((p, q) => p - q)[Math.floor(spine.length / 2)];
+      if (!(t1 - t0 >= PIPE_TOTAL * yard) || t1 - t0 < 0.8 * reach) continue;
+      // The marks stay close beside the spine, none of them a symbol's size.
+      const marks = c.filter(i => !spine.includes(i));
+      const sidewise = i => (up ? [S[i][0], S[i][2]] : [S[i][1], S[i][3]]);
+      if (marks.some(i => sidewise(i).some(v => Math.abs(v - line) > PIPE_MARK_REACH))) continue;
+      // Both ends of the spine run on to something.
+      const endsAt = [t0, t1].map(t => { const piece = spine.find(i => along(i).some(v => Math.abs(v - t) < 0.01)); const e = along(piece).findIndex(v => Math.abs(v - t) < 0.01); return [S[piece][e * 2], S[piece][e * 2 + 1]]; });
+      if (!endsAt.every(([x, y]) => bx.some(b => near(x, y, b)) || beyond.some(j => distToSeg([x, y], S[j]) <= PIPE_JOIN + 0.4))) continue;
+      for (const i of c) out.add(i);
     }
     return [...out].sort((a, b) => a - b);
   } catch {

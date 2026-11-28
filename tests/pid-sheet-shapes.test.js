@@ -436,3 +436,31 @@ test('an arc standing between two others and carrying on from each smoothly (a w
   const r = R.sheetShapes(paths, { ...OPT, minSide: 6 });
   assert.ok(paths.every(p => indexesOf(paths, [p]).every(i => kindOf(r, i) !== 'connector')), JSON.stringify(r.lines.map(l => l.kind)));
 });
+
+// Lagging is broken wherever a symbol interrupts the pipe, so each stretch has only two strokes between its two sides.
+const lagged = strokes => {
+  const paths = [];
+  for (const [y0, y1] of [[100, 123], [141, 164]]) paths.push(line([100, y0, 100, y1]), line([111.4, y0, 111.4, y1]));
+  for (const s of strokes) paths.push(line(s));
+  return paths;
+};
+
+test('lagging broken by a gap: two strokes in each stretch between the same two lines are one hatch, and the sides go with it', () => {
+  const diag = [[100, 111.4, 111.4, 100], [100, 123, 111.4, 111.6], [100, 152.4, 111.4, 141], [100, 164, 111.4, 152.6]];
+  const r = R.sheetShapes(lagged(diag), { ...OPT, longRun: 150 });
+  assert.equal(r.shapes.length, 0, JSON.stringify(r.shapes.map(x => x.box)));
+  assert.equal(r.lines.filter(l => l.kind === 'hatch').reduce((n, l) => n + l.pieces.length, 0), 4);
+});
+
+test('a saw-tooth between the same two broken lines (a hose) is not lagging: strokes crossing one another', () => {
+  const saw = [[100, 100, 111.4, 111.4], [111.4, 111.4, 100, 123], [100, 141, 111.4, 152.4], [111.4, 152.4, 100, 164]];
+  const r = R.sheetShapes(lagged(saw), { ...OPT, longRun: 150 });
+  assert.equal(r.lines.filter(l => l.kind === 'hatch').length, 0);
+});
+
+test('lone strokes repeated between two lines far apart (parts of symbols down a sheet) are not lagging', () => {
+  const paths = [line([100, 100, 100, 123]), line([111.4, 100, 111.4, 123]), line([100, 241, 100, 264]), line([111.4, 241, 111.4, 264])];
+  paths.push(line([100, 111.4, 111.4, 100]), line([100, 252.4, 111.4, 241]));
+  const r = R.sheetShapes(paths, { ...OPT, longRun: 150 });
+  assert.equal(r.lines.filter(l => l.kind === 'hatch').length, 0);
+});

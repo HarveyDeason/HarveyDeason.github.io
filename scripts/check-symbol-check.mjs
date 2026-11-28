@@ -393,6 +393,16 @@ async function main() {
     }
   }
   const sh = shapesFor(input, result);
+  if (opts.inspect) {
+    // --inspect x0,y0,x1,y1: how the splitter read the ink in this box (points, top-left origin): the lines by kind and the shapes, with their pieces.
+    const r = String(opts.inspect).split(',').map(Number);
+    if (r.length !== 4 || r.some(v => !Number.isFinite(v))) return fail('--inspect needs x0,y0,x1,y1.');
+    const S0 = shapesFor(input, result).split, hit = q => Math.max(q[0], q[2]) >= r[0] && Math.min(q[0], q[2]) <= r[2] && Math.max(q[1], q[3]) >= r[1] && Math.min(q[1], q[3]) <= r[3];
+    const f1 = v => Math.round(v * 10) / 10, boxOf = ids => { const xs = ids.flatMap(i => [S0.segments[i][0], S0.segments[i][2]]), ys = ids.flatMap(i => [S0.segments[i][1], S0.segments[i][3]]); return [f1(Math.min(...xs)), f1(Math.min(...ys)), f1(Math.max(...xs)), f1(Math.max(...ys))]; };
+    if (opts['inspect-pieces']) { for (const ln of S0.lines) for (const i of ln.pieces) console.log(`PIECE ${ln.kind} ${S0.segments[i].slice(0, 4).map(f1).join(' ')}`); for (const sh1 of S0.shapes) for (const i of sh1.pieces) console.log(`PIECE shape ${S0.segments[i].slice(0, 4).map(f1).join(' ')}`); }
+    for (const ln of S0.lines) { const ids = ln.pieces.filter(i => hit(S0.segments[i])); if (ids.length) console.log(`  inspect line ${ln.kind}: ${ids.length} of ${ln.pieces.length} pieces here, box ${JSON.stringify(boxOf(ln.pieces))}${opts.verbose ? ' ' + JSON.stringify(ids.slice(0, 12).map(i => S0.segments[i].slice(0, 4).map(f1))) : ''}`); }
+    for (const sh1 of S0.shapes) { const ids = sh1.pieces.filter(i => hit(S0.segments[i])); if (ids.length) console.log(`  inspect shape ${sh1.id}: ${ids.length} of ${sh1.pieces.length} pieces here, box ${JSON.stringify(sh1.box.map(f1))}, closed ${!!sh1.closed}`); }
+  }
   const lineCount = k => sh.split.lines.filter(l => l.kind === k).length;
   console.log(`  shapes: ${sh.shapes.length} (lines: run ${lineCount('run')}, dashed ${lineCount('dashed')}, hatch ${lineCount('hatch')}, connector ${lineCount('connector')}, arrow ${lineCount('arrow')})`);
   if (Array.isArray(result.shapes)) {
