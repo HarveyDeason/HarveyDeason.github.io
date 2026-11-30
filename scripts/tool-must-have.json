@@ -38,6 +38,10 @@
     "confirmDeleteSheets",
     "data-act=\"sr-delete\"",
     "updateFamilyCheck",
-    "checkedFamilyIds"
+    "checkedFamilyIds",
+    "findNotTags",
+    "restoreNotTag",
+    "pid-tag-symbols-worker.js",
+    "tab-nottags-count"
   ]
 }
