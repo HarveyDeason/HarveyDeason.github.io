@@ -38,6 +38,9 @@
     "confirmDeleteSheets",
     "data-act=\"sr-delete\"",
     "updateFamilyCheck",
-    "checkedFamilyIds"
+    "checkedFamilyIds",
+    "findUnmarkedTags",
+    "checkTagsOf",
+    "pid-tag-symbols-worker.js"
   ]
 }
