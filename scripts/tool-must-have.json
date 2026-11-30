@@ -41,6 +41,9 @@
     "checkedFamilyIds",
     "findUnmarkedTags",
     "checkTagsOf",
-    "pid-tag-symbols-worker.js"
+    "pid-tag-symbols-worker.js",
+    "archivedPdfs",
+    "tagCompare",
+    "no height to measure"
   ]
 }

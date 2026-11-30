@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { extractTags, resolveFC, normaliseTagText, PIPE_MATERIAL_CODES, isUsablePdf, pickArchiveFile, findMissingPdfs } from '../assets/js/pid-core.js';
+import { compareTags, extractTags, resolveFC, normaliseTagText, PIPE_MATERIAL_CODES, isUsablePdf, pickArchiveFile, findMissingPdfs } from '../assets/js/pid-core.js';
 import { FIXTURE_LOOKUPS, CORPUS } from './fixtures/pid-tag-corpus.js';
 
 const GOLDEN = JSON.parse(readFileSync(new URL('./fixtures/pid-tag-golden.json', import.meta.url), 'utf8'));
@@ -396,4 +396,24 @@ test('extractTags: a list of pipe material codes given in the options replaces t
   assert.deepEqual(mine.review.map(r => r.tag), ['1-ZQ-100']);
   assert.deepEqual(mine.confirmed.map(r => r.tag), ['1-FW-200']);
   for (const bad of [null, 'ZQ', [], [3], {}]) assert.deepEqual(extractTags(text, { drawingName: 'D', revision: 'A', materials: bad }), dflt, 'not a usable list: the built-in one stands');
+});
+
+// ── compareTags: the register's tag order, fast for the usual tag ──
+// Intl.Collator is what the table sorted by; for a tag of capitals, digits and hyphens plain comparison gives the same order about thirty times faster
+// (a register of 30,000 tags was sorted on every save and every filter, 1.7 s). Anything else still goes to the collator.
+test('compareTags: the same order as the collator, for tags of capitals, digits and hyphens and for everything else', () => {
+  const C = new Intl.Collator();
+  const sign = n => (n < 0 ? -1 : n > 0 ? 1 : 0);
+  let seed = 12345;
+  const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const pick = (chars, len) => Array.from({ length: 1 + rnd(len) }, () => chars[rnd(chars.length)]).join('');
+  for (const chars of ['ABCXYZ0123456789-', 'AB01-', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-', 'AaBb01-_.', 'AB 01-/', 'ÉE01-']) {
+    for (let i = 0; i < 4000; i++) {
+      const a = pick(chars, 12), b = pick(chars, 12);
+      assert.equal(sign(compareTags(a, b)), sign(C.compare(a, b)), JSON.stringify([a, b]));
+    }
+  }
+  assert.equal(compareTags('21-V-1001', '21-V-1001'), 0);
+  assert.ok(compareTags('21-V-100', '21-V-1001') < 0);
+  for (const bad of [null, undefined, 7, {}, []]) assert.doesNotThrow(() => compareTags(bad, '21-V-1'));
 });

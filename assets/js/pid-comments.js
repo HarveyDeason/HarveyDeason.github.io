@@ -450,6 +450,18 @@ function normFamilies(list) {
     .map(f => ({ id: String(f.id), name: f.name, patterns: Array.isArray(f.patterns) ? f.patterns : [], updatedAt: f.updatedAt || '', checkClashes: f.checkClashes === true }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
+/**
+ * Is a copy of the register on disk to be kept before it is replaced? Yes, unless the only difference is in the families (a setting, a
+ * name, a pattern: no tag or history is at risk, and the copy is as big as the whole register, minutes on a synced folder). diff is
+ * registerDiff's answer; when it is missing or unreadable the answer is yes. Never throws.
+ */
+export function backupNeeded(diff) {
+  try {
+    const src = diff && typeof diff === 'object' && Array.isArray(diff.source) ? diff.source : null;
+    if (!src || !src.length) return true;
+    return !src.every(k => k === 'families' || k === 'famDeletions');
+  } catch { return true; }
+}
 export function registerDiff(disk, memory) {
   try {
     const ok = v => v !== null && typeof v === 'object' && !Array.isArray(v);

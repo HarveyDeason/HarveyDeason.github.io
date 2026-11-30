@@ -633,7 +633,7 @@ test('sameRegisterContent: the order of the tags matters (a different order is w
 });
 
 // ── registerDiff: which parts of the register differ, split into the source of truth and what is worked out from it ──
-import { registerDiff } from '../assets/js/pid-comments.js';
+import { registerDiff, backupNeeded } from '../assets/js/pid-comments.js';
 
 test('registerDiff: identical registers differ in nothing; savedAt is ignored', () => {
   const a = REG(), b = REG(); b.savedAt = 'later';
@@ -680,4 +680,14 @@ test('registerDiff: keys the tool does not know about are reported as other, and
   const a = REG(), b = REG(); b.somethingNew = 1;
   assert.deepEqual(registerDiff(a, b), { source: [], derived: [], other: ['somethingNew'] });
   for (const bad of [null, undefined, 7, 'x', [], [1]]) { assert.ok(registerDiff(bad, REG()).source.length > 0); assert.ok(registerDiff(REG(), bad).source.length > 0); }
+});
+
+test('backupNeeded: a copy of the register is kept before a change to its history or deletions, not before a change to families alone', () => {
+  assert.equal(backupNeeded({ source: ['revHistory'], derived: [], other: [] }), true);
+  assert.equal(backupNeeded({ source: ['deletions'], derived: [], other: [] }), true);
+  assert.equal(backupNeeded({ source: ['families', 'revHistory'], derived: [], other: [] }), true);
+  assert.equal(backupNeeded({ source: ['families'], derived: [], other: [] }), false, 'a family setting loses no tag, and the copy is the size of the whole register');
+  assert.equal(backupNeeded({ source: ['families', 'famDeletions'], derived: [], other: [] }), false);
+  assert.equal(backupNeeded({ source: ['famDeletions'], derived: [], other: [] }), false);
+  for (const unsure of [null, undefined, {}, { source: 'x' }, { source: [] }, { source: ['unusable'] }, 7]) assert.equal(backupNeeded(unsure), true, 'not sure: copy it: ' + JSON.stringify(unsure));
 });
