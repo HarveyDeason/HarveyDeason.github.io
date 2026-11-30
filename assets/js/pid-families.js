@@ -61,3 +61,29 @@ export function familyIndex(families, names) {
   } catch { /* what was worked out stands */ }
   return { members, owner };
 }
+
+/**
+ * The ids (as strings) of the families set to find clashes inside them: a family with `checkClashes: true`. A project's drawings do not
+ * repeat tags, so a repeat inside that family is a real clash; a standard design's drawings do, so by default it is expected.
+ */
+export function checkedFamilies(families) {
+  const out = new Set();
+  try { for (const f of arr(families)) if (f && typeof f === 'object' && f.checkClashes === true && f.id != null) out.add(String(f.id)); } catch { /* what was found stands */ }
+  return out;
+}
+
+/**
+ * Is a tag found on several drawings a real clash? famIds: the family id of each drawing it is on (null for a drawing in no family);
+ * checked: the family ids that find clashes inside them (a Set, or an array of ids). More than one drawing is needed. Drawings of
+ * one family are a clash only when that family is checked; drawings of different families, or of none, always are.
+ */
+export function isRealClash(famIds, checked) {
+  try {
+    const ids = arr(famIds);
+    if (ids.length < 2) return false;
+    const first = ids[0];
+    if (first == null || !ids.every(f => f === first)) return true;
+    const set = checked instanceof Set ? checked : new Set(arr(checked).map(String));
+    return set.has(String(first));
+  } catch { return false; }
+}
