@@ -18,6 +18,7 @@
 
 import { textWords, isClosedPath } from './pid-symbols.js';
 import { sheetShapes, readByLinePieces } from './pid-sheet-read.js';
+import { findConnectors } from './pid-page-connectors.js';
 
 const isNum = x => typeof x === 'number' && Number.isFinite(x);
 const asArr = x => (Array.isArray(x) ? x : []);
@@ -1407,6 +1408,7 @@ export function sweepSymbols(input) {
 // ── Page connectors ──────────────────────────────────────────────────────
 /** The legend's name for a page connector: the box with a pointed end that carries a sheet's number to the next. */
 export const PAGE_CONNECTOR = 'PROCESS CONTINUATION MARKER';
+const CONNECTOR_LONG = 0.15, CONNECTOR_SHORT = 0.2;   // a connector's length and width are within these shares of the standard's, or it is not to standard
 function isPageConnector(name) { return typeof name === 'string' && name.trim().toUpperCase() === PAGE_CONNECTOR; }
 
 /**
@@ -3719,17 +3721,29 @@ function checkSheetAt(input) {
         usedTag.add(a.ti);
       }
       for (const sym of symbols) if (Number.isInteger(sym.shape) && shapes[sym.shape]) sym.standard = shapes[sym.shape].standard;
-      // A page connector carries a number or nothing: words inside it are not to standard, and the reason is the text.
-      for (const sym of symbols) {
-        if (!isPageConnector(sym.name) || !Array.isArray(sym.box)) continue;
-        const bad = connectorTextProblem(words.filter(w => { const cx = w.x + w.w / 2, cy = w.y + w.h / 2; return cx >= sym.box[0] && cx <= sym.box[2] && cy >= sym.box[1] && cy <= sym.box[3]; }).map(w => w.str));
-        if (!bad) continue;
-        let sh = Number.isInteger(sym.shape) ? shapes.find(x => x.id === sym.shape) : null;
+      // Page connectors: each one drawn on the sheet, found by the legend's marker or from its shape at any size, is judged. A connector the marker
+      // does not match and that is not the standard's size is not to standard (size against the standard's). Words inside any connector are not
+      // to standard too: it carries a number or nothing.
+      const marker = prepared.find(p => p && isPageConnector(nameOf(p)) && isNum(p.w) && isNum(p.h));
+      const k = isNum(sizeScaleOut) && sizeScaleOut > 0 ? sizeScaleOut : sizeScale;
+      const stdL = marker ? Math.max(marker.w, marker.h) * k : 0, stdS = marker ? Math.min(marker.w, marker.h) * k : 0;
+      const sideOf = bx => [Math.max(bx[2] - bx[0], bx[3] - bx[1]), Math.min(bx[2] - bx[0], bx[3] - bx[1])];
+      const shareOf = (A, B) => { const w = Math.min(A[2], B[2]) - Math.max(A[0], B[0]), h = Math.min(A[3], B[3]) - Math.max(A[1], B[1]); return w > 0 && h > 0 ? w * h / Math.min((A[2] - A[0]) * (A[3] - A[1]), (B[2] - B[0]) * (B[3] - B[1])) : 0; };
+      const found = symbols.filter(sy => isPageConnector(sy.name) && Array.isArray(sy.box)).map(sy => ({ box: sy.box.slice(), w: sideOf(sy.box)[0], h: sideOf(sy.box)[1], sym: sy }));
+      const cons = [...found];
+      if (marker) for (const c of findConnectors(inp.paths)) if (!found.some(f => shareOf(f.box, c.box) > 0.5)) cons.push({ ...c, sym: null });
+      for (const c of cons) {
+        const bad = connectorTextProblem(words.filter(w => { const cx = w.x + w.w / 2, cy = w.y + w.h / 2; return cx >= c.box[0] && cx <= c.box[2] && cy >= c.box[1] && cy <= c.box[3]; }).map(w => w.str));
+        const sizeOk = c.sym !== null || (Math.abs(c.w / stdL - 1) <= CONNECTOR_LONG && Math.abs(c.h / stdS - 1) <= CONNECTOR_SHORT);
+        if (sizeOk && !bad) continue;
+        const reason = sizeOk ? { kind: 'text', text: bad }
+          : { kind: 'connector', w: Math.round(c.w), h: Math.round(c.h), stdW: Math.round(stdL), stdH: Math.round(stdS), ...(bad ? { text: bad } : {}) };
+        let sh = c.sym && Number.isInteger(c.sym.shape) ? shapes.find(x => x.id === c.sym.shape) : shapes.find(x => Array.isArray(x.box) && shareOf(x.box, c.box) > 0.5);
         if (!sh) {
-          sh = { id: shapes.reduce((m, x) => Math.max(m, Number.isInteger(x.id) ? x.id : -1), -1) + 1, box: sym.box.slice(), standard: true, verdict: 'standard', reason: null, why: null, explained: 1, share: null, symbols: [symbols.indexOf(sym)], operator: null, closest: null, parts: [{ name: sym.name, role: 'body' }] };
-          shapes.push(sh); sym.shape = sh.id;
+          sh = { id: shapes.reduce((m, x) => Math.max(m, Number.isInteger(x.id) ? x.id : -1), -1) + 1, box: c.box.slice(), standard: true, verdict: 'standard', reason: null, why: null, explained: 1, share: null, symbols: c.sym ? [symbols.indexOf(c.sym)] : [], operator: null, closest: null, parts: c.sym ? [{ name: c.sym.name, role: 'body' }] : [] };
+          shapes.push(sh); if (c.sym) c.sym.shape = sh.id;
         }
-        sh.verdict = 'not-standard'; sh.reason = { kind: 'text', text: bad }; sh.standard = false; sym.standard = false;
+        sh.verdict = 'not-standard'; sh.reason = reason; sh.standard = false; if (c.sym) c.sym.standard = false;
       }
     }
 

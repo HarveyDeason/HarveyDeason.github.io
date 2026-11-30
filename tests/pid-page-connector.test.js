@@ -62,3 +62,34 @@ test('the reason reads as words: text inside a page connector, numbers only or n
   assert.equal(reasonText({ reason: { kind: 'text', text: 'TO POA BOX' } }), 'text inside a page connector: "TO POA BOX" (a number or nothing only)');
   assert.equal(reasonText({ reason: { kind: 'text' } }), 'text inside a page connector (a number or nothing only)');
 });
+
+// ── A connector drawn at another size or shape than the legend's is not to standard, whether or not the legend's marker matches it ──
+const plate = (x, y, w, h, tip = h / 2) => ({ segs: [[x, y], [x + w - tip, y], [x + w, y + h / 2], [x + w - tip, y + h], [x, y + h]].flatMap((p, i, a) => [...p, ...a[(i + 1) % a.length]]), width: 0.7, stroked: true, filled: false, grey: 0 });
+const odd = r => r.shapes.filter(s => s.reason && s.reason.kind === 'connector');
+
+test('a page connector the legend marker does not match (another size) is not to standard, with its size and the standard size', () => {
+  const r = run([text('4001', 308, 302)], [...place(CONNECTOR, { x: 100, y: 100 }), plate(300, 300, 90, 30, 15)]);
+  assert.equal(odd(r).length, 1, JSON.stringify(r.shapes.map(s => [s.box, s.verdict, s.reason])));
+  const sh = odd(r)[0];
+  assert.equal(sh.verdict, 'not-standard');
+  assert.equal(sh.standard, false);
+  assert.deepEqual([sh.reason.w, sh.reason.h, sh.reason.stdW, sh.reason.stdH], [90, 30, 60, 12]);
+  assert.ok(!sh.reason.text, 'it holds a number only');
+});
+
+test('a connector of the standard size, found by the marker, is not flagged; one with words inside carries its text in the reason', () => {
+  assert.deepEqual(odd(run([text('4001')])), []);
+  const r = run([text('TO UPAVON RESERVOIR', 308, 302)], [...place(CONNECTOR, { x: 100, y: 100 }), plate(300, 300, 90, 30, 15)]);
+  assert.equal(odd(r)[0].reason.text, 'TO UPAVON RESERVOIR');
+});
+
+test('the reason reads as words: the connector size against the standard size, and any text', () => {
+  assert.equal(reasonText({ reason: { kind: 'connector', w: 90, h: 30, stdW: 60, stdH: 12 } }), 'page connector 90 × 30 pt, not the standard 60 × 12 pt');
+  assert.equal(reasonText({ reason: { kind: 'connector', w: 90, h: 30, stdW: 60, stdH: 12, text: 'TO POA BOX' } }), 'page connector 90 × 30 pt, not the standard 60 × 12 pt; text inside: "TO POA BOX"');
+});
+
+test('with no page connector in the legend there is no standard to judge against: nothing is flagged', () => {
+  const noMarker = { ...LIB, symbols: LIB.symbols.filter(x => x.name !== 'PROCESS CONTINUATION MARKER') };
+  const r = C.checkSheet({ pageSize: [300, 250], viewportTransform: [1, 0, 0, 1, 0, 0], textItems: [], tags: [], paths: [plate(300, 300, 90, 30, 15)], library: noMarker, lookups: {} });
+  assert.deepEqual(odd(r), []);
+});
