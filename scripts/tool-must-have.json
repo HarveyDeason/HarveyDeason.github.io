@@ -39,9 +39,8 @@
     "data-act=\"sr-delete\"",
     "updateFamilyCheck",
     "checkedFamilyIds",
-    "findNotTags",
-    "restoreNotTag",
-    "pid-tag-symbols-worker.js",
-    "tab-nottags-count"
+    "findUnmarkedTags",
+    "checkTagsOf",
+    "pid-tag-symbols-worker.js"
   ]
 }
