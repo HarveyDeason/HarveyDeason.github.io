@@ -257,33 +257,39 @@ function lineWidths(ol) {
 const VSHEET = { ...MODEL.sheets[0], layout: 'symbols', shapeLine: '2 standard · 1 not to standard · 2 not identified', standardCount: 2, notStandardCount: 1, notJudgedCount: 0, notIdentifiedCount: 2,
   reasonLine: '', standardRows: [{ name: 'WIDGET', userRect: [100, 190, 130, 210] }],
   shapeRows: [{ no: 1, kind: 'not-standard', label: 'Not to standard', tag: '', fc: '', detail: 'drawn differently from WIDGET (92% alike)', userRect: [300, 190, 330, 210] }],
-  redRows: [{ userRect: [20, 20, 50, 50] }, { userRect: [60, 20, 90, 50] }], areaRect: [10, 10, 490, 390], markVerdicts: true };
+  redRows: [{ no: 1, kind: 'not-identified', label: 'Not identified', tag: '', fc: '', detail: 'no standard symbol fits; closest: GADGET 41%', userRect: [20, 20, 50, 50] },
+    { no: 2, kind: 'not-identified', label: 'Not identified', tag: '', fc: '', detail: 'no standard symbol fits; no close symbol', userRect: [60, 20, 90, 50] }], areaRect: [10, 10, 490, 390], markVerdicts: true };
 const vModel = sheet => ({ ...MODEL, sheets: [sheet, ...MODEL.sheets.slice(1)] });
 
-test('buildReportPdf, verdicts: red boxes are thin, solid and unnumbered; the drawing area is faint', async () => {
+test('buildReportPdf, verdicts: red boxes are thin, solid and numbered R1, R2; the drawing area is faint', async () => {
   const src = new Map([['INV-0001||C01', BYTES]]);
   const ps = await pages(await buildReportPdf(vModel(VSHEET), src, PDFLib));
   const bare = await pages(await buildReportPdf(vModel({ ...VSHEET, redRows: [], areaRect: null }), src, PDFLib));
   const d = ps.find(p => !isA4(p)), db = bare.find(p => !isA4(p));
   const a = rectCounts(await d.page.getOperatorList()), b = rectCounts(await db.page.getOperatorList());
   assert.equal(a.stroked - b.stroked, 3, JSON.stringify([a, b]));   // two red and the area
-  assert.equal(a.filled - b.filled, 0);                              // no number tab for red
+  assert.equal(a.filled - b.filled, 2);                              // a number tab for each red
   const wa = lineWidths(await d.page.getOperatorList()), wb = lineWidths(await db.page.getOperatorList());
   assert.equal(wa.filter(x => x === 0.3).length - wb.filter(x => x === 0.3).length, 1, 'the area at 0.3 pt: ' + wa);
   assert.equal(wa.filter(x => x === 0.5).length - wb.filter(x => x === 0.5).length, 2, 'two red lines at 0.5 pt: ' + wa);
-  assert.equal(d.text, db.text, 'red boxes and the area carry no text');
+  assert.ok(d.text.includes('R1') && d.text.includes('R2'), 'red boxes are numbered: ' + d.text);
+  assert.ok(!db.text.includes('R1'));
 });
 
-test('buildReportPdf, verdicts: red has no picture and no table row; the front page has a Not identified column and the key lines', async () => {
+test('buildReportPdf, verdicts: red has pictures and a table of its own, after the amber ones; the front page has a Not identified column and the key lines', async () => {
   const { KEY_NOT_STANDARD, KEY_NOT_IDENTIFIED } = await import('../assets/js/pid-symbol-check-view.js');
   const src = new Map([['INV-0001||C01', BYTES]]);
   const ps = await pages(await buildReportPdf(vModel(VSHEET), src, PDFLib));
   const none = await pages(await buildReportPdf(vModel({ ...VSHEET, redRows: [] }), src, PDFLib));
-  assert.equal(ps.length, none.length, 'red rows add no page');
+  assert.ok(ps.length > none.length || ps.some(p => p.text.includes('Not identified: pictures')), 'red rows add pictures');
+  assert.ok(ps.some(p => isA4(p) && p.text.includes('Not identified: pictures')), 'a pictures heading for red');
+  const table = ps.find(p => isA4(p) && p.text.includes('rev C01: not identified'));
+  assert.ok(table, 'a table of red, headed: ' + ps.map(p => p.text.slice(0, 40)).join(' | '));
+  assert.ok(table.text.includes('R1') && table.text.includes('R2') && table.text.includes('closest: GADGET 41%') && table.text.includes('no close symbol'), table.text);
   assert.ok(ps[0].text.includes('Not identified'));
   assert.ok(ps[0].text.includes(KEY_NOT_STANDARD) && ps[0].text.includes(KEY_NOT_IDENTIFIED), ps[0].text);
-  assert.ok(ps[0].text.includes('a solid, thin red line, unnumbered'));
-  assert.ok(ps[0].text.includes('Pictures and table rows are for amber only. Red is a count per sheet and boxes on the drawing.'));
+  assert.ok(ps[0].text.includes('a solid, thin red line, numbered R1, R2'));
+  assert.ok(ps[0].text.includes('Pictures and table rows cover both: amber first, then red.'));
   assert.ok(ps.some(p => p.text.includes('drawn differently from WIDGET') && p.text.includes('not to standard')));
   assert.ok(ps.some(p => isA4(p) && p.text.includes('Not to standard: pictures')));
 });

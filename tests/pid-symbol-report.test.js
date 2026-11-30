@@ -322,7 +322,7 @@ const VERDICT_RESULT = { ...PRE_SHAPES, operatorsMarked: true, readFrom: 'paths'
   ] };
 const verdictSheet = { ...checked, result: VERDICT_RESULT };
 
-test('buildReportModel, verdicts: amber rows only, red as boxes with no label, the heading is markLine', async () => {
+test('buildReportModel, verdicts: amber rows, then red rows numbered from 1 with a reason, the heading is markLine', async () => {
   const { markLine, reasonText } = await import('../assets/js/pid-symbol-check-view.js');
   const s = model({ outcomes: [verdictSheet], stopped: false, ms: 1 }).sheets[0];
   assert.equal(s.shapeLine, markLine(VERDICT_RESULT));
@@ -332,7 +332,9 @@ test('buildReportModel, verdicts: amber rows only, red as boxes with no label, t
   assert.deepEqual(s.shapeRows.map(r => r.detail), [reasonText(VERDICT_RESULT.shapes[1]), reasonText(VERDICT_RESULT.shapes[2])]);
   assert.equal(s.shapeRows[0].detail, 'drawn differently from GADGET (92% alike)');
   assert.equal(s.redRows.length, 2);
-  assert.deepEqual(Object.keys(s.redRows[0]), ['userRect']);
+  assert.deepEqual(s.redRows.map(r => r.no), [1, 2]);
+  assert.deepEqual(s.redRows.map(r => r.kind), ['not-identified', 'not-identified']);
+  assert.ok(s.redRows.every(r => typeof r.detail === 'string' && r.detail.length > 0), 'each says why: ' + JSON.stringify(s.redRows.map(r => r.detail)));
   assert.deepEqual(s.redRows[0].userRect, M.toUserRect([400, 100, 420, 120], VT, 3));
   assert.equal(s.notIdentifiedCount, 2);
   assert.equal(s.notStandardCount, 2);
@@ -350,13 +352,13 @@ test('buildReportModel: a result with no verdicts keeps the shape model of befor
   assert.equal(s.shapeLine, '1 standard symbol · 2 not to standard · 1 not judged (time limit)');
 });
 
-test('workbookRows, verdicts: Sheets gains Not identified after Not to standard; red shapes with no symbol have no Symbols row', () => {
+test('workbookRows, verdicts: Sheets gains Not identified after Not to standard; red shapes are Symbols rows marked Not identified', () => {
   const w = M.workbookRows(model({ outcomes: [verdictSheet], stopped: false, ms: 1 }));
   const n = w.sheets.columns.length;
   assert.deepEqual(w.sheets.columns.slice(-3, -1), ['Not to standard', 'Not identified']);
   assert.deepEqual(w.sheets.rows[0].slice(-3, -1), [2, 2]);
-  assert.equal(w.symbols.rows.length, 3);   // two amber and one standard, no red
-  assert.ok(w.symbols.rows.every(r => r[10] !== 'Not identified'));
+  assert.equal(w.symbols.rows.length, 5);   // two amber, one standard and the two red
+  assert.equal(w.symbols.rows.filter(r => r[10] === 'Not identified').length, 2);
   const old = M.workbookRows(model({ outcomes: [shapedSheet], stopped: false, ms: 1 }));
   assert.equal(old.sheets.rows[0][n - 2], '');
 });

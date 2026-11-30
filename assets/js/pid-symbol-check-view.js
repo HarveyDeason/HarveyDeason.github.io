@@ -79,6 +79,7 @@ export function reasonText(shape) {
   if (r.kind === 'size') return str(r.name) + ' drawn at ' + count(r.pct) + '% of standard size';
   if (r.kind === 'extra') return str(r.name) + ' with extra linework';
   if (r.kind === 'tag') return 'tag ' + str(r.tag) + ' has no standard symbol';
+  if (r.kind === 'text') return 'text inside a page connector' + (str(r.text) ? ': "' + str(r.text) + '"' : '') + ' (a number or nothing only)';
   return '';
 }
 // The words for an amber shape: the new reason, or (no reason given) the old why and closest symbol.

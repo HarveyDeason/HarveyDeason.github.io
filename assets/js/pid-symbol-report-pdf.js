@@ -50,8 +50,8 @@ const STANDARD_KEY = 'Standard symbol (green, named on the drawing): standard sy
 const NOT_STANDARD_KEY = 'Not to standard (dashed): a drawn shape the standard symbols do not wholly explain. Numbered after the tags in the table.';
 const SYMBOL_LINE = 0.5;
 const RED_LINE = 0.5, AREA_LINE = 0.3;
-const RED_NOTE = 'Red is a solid, thin red line, unnumbered, on the drawing. The drawing area is drawn faintly in grey.';
-const AMBER_ONLY_NOTE = 'Pictures and table rows are for amber only. Red is a count per sheet and boxes on the drawing.';
+const RED_NOTE = 'Red is a solid, thin red line, numbered R1, R2 ... on the drawing. The drawing area is drawn faintly in grey.';
+const AMBER_ONLY_NOTE = 'Pictures and table rows cover both: amber first, then red.';
 
 function duration(seconds) {
   const s = Math.round(isNum(seconds) && seconds > 0 ? seconds : 0);
@@ -185,10 +185,10 @@ function drawBoxes(page, PDFLib, fonts, rows) {
     if (!isRect(rect)) continue;
     const kind = Object.prototype.hasOwnProperty.call(PRINT_COLOURS, r.kind) ? r.kind : 'not-checked';
     const colour = colourOf(PDFLib, PRINT_COLOURS[kind]);
-    page.drawRectangle({ x: rect[0], y: rect[1], width: rect[2] - rect[0], height: rect[3] - rect[1], borderColor: colour, borderWidth: BOX_LINE,
+    page.drawRectangle({ x: rect[0], y: rect[1], width: rect[2] - rect[0], height: rect[3] - rect[1], borderColor: colour, borderWidth: kind === 'not-identified' ? RED_LINE : BOX_LINE,
       ...(kind === 'not-checked' || kind === 'not-standard' ? { borderDashArray: [3, 2] } : {}) });
     // The number on a small filled tab sitting on the box's top-left corner, upright for the viewer.
-    const label = String(count(r.no));
+    const label = (kind === 'not-identified' ? 'R' : '') + String(count(r.no));
     const lw = fonts.bold.widthOfTextAtSize(label, size) + 3;
     const C = TOP_LEFT[angle](rect);
     const at = (dx, dy) => [C[0] + dx * R[0] + dy * U[0], C[1] + dx * R[1] + dy * U[1]];
@@ -197,16 +197,6 @@ function drawBoxes(page, PDFLib, fonts, rows) {
     page.drawRectangle({ x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys), color: colour });
     const o = at(1.5, 2);
     page.drawText(label, { x: o[0], y: o[1], size, font: fonts.bold, color: white, rotate: PDFLib.degrees(angle) });
-  }
-}
-
-// A thin solid red box round each shape looked at and not identified: no number, no name, it has no row.
-function drawRedBoxes(page, PDFLib, rows) {
-  const colour = colourOf(PDFLib, PRINT_COLOURS['not-identified']);
-  for (const r of rows) {
-    const rect = obj(r).userRect;
-    if (!isRect(rect)) continue;
-    page.drawRectangle({ x: rect[0], y: rect[1], width: rect[2] - rect[0], height: rect[3] - rect[1], borderColor: colour, borderWidth: RED_LINE });
   }
 }
 
@@ -236,14 +226,14 @@ function drawStandardBoxes(page, PDFLib, fonts, rows) {
 
 // One picture per flagged shape: the drawing's page drawn once per tile, clipped to the shape and its
 // surroundings, the shape boxed in amber and numbered, its reason below. Unrotated, as the page is stored.
-async function drawPictures(w, PDFLib, fonts, doc, bytes, rows, title) {
+async function drawPictures(w, PDFLib, fonts, doc, bytes, rows, title, kind = 'not-standard') {
   const list = rows.filter(r => isRect(obj(r).userRect));
   if (!list.length) return;
   let emb = null;
   try { [emb] = await doc.embedPdf(bytes, [0]); } catch { emb = null; }
   if (!emb) return;
   const cols = 3, gap = 8, W = A4[0] - 2 * MARGIN, cw = (W - (cols - 1) * gap) / cols, ch = 130, caption = 26;
-  const amber = colourOf(PDFLib, PRINT_COLOURS['not-standard']), frame = PDFLib.rgb(0.8, 0.8, 0.8);
+  const amber = colourOf(PDFLib, PRINT_COLOURS[kind]), frame = PDFLib.rgb(0.8, 0.8, 0.8), tag = kind === 'not-identified' ? 'R' : '#';
   w.gap(6);
   w.room(ch + caption + 40);
   w.text(title, { size: 12, bold: true });
@@ -259,8 +249,8 @@ async function drawPictures(w, PDFLib, fonts, doc, bytes, rows, title) {
     w.page.drawPage(emb, { x: ox, y: oy, xScale: sc, yScale: sc });
     w.page.pushOperators(PDFLib.popGraphicsState());
     w.page.drawRectangle({ x, y, width: cw, height: ch, borderColor: frame, borderWidth: 0.5 });
-    w.page.drawRectangle({ x: ox + b[0] * sc, y: oy + b[1] * sc, width: bw * sc, height: bh * sc, borderColor: amber, borderWidth: BOX_LINE, borderDashArray: [3, 2] });
-    const lines = wrap('#' + count(r.no) + '  ' + str(r.detail), fonts.regular, 7, cw);
+    w.page.drawRectangle({ x: ox + b[0] * sc, y: oy + b[1] * sc, width: bw * sc, height: bh * sc, borderColor: amber, borderWidth: kind === 'not-identified' ? RED_LINE : BOX_LINE, ...(kind === 'not-identified' ? {} : { borderDashArray: [3, 2] }) });
+    const lines = wrap(tag + count(r.no) + '  ' + str(r.detail), fonts.regular, 7, cw);
     lines.slice(0, 3).forEach((ln, k) => w.page.drawText(ln, { x, y: y - 9 - k * 8, size: 7, font: fonts.regular, color: PDFLib.rgb(0, 0, 0) }));
     col++;
     if (col === cols) { col = 0; w.y = y - caption - gap; }
@@ -426,21 +416,28 @@ async function render(model, sources, PDFLib, withDrawings) {
     if (str(s.timedOutLine)) w.text(str(s.timedOutLine), { size: 9, gap: 0.1 });
     if (str(s.pageNote)) w.text(str(s.pageNote), { size: 9, gap: 0.1 });
     w.gap(6);
-    w.text(drawingPage ? (s.markVerdicts === true ? 'Below, a picture of each shape not to standard. After them comes the drawing: green boxes are standard symbols, named; amber numbered boxes are not to standard; thin red boxes are not identified.' : 'Below, a picture of each shape not to standard. After them comes the drawing: green boxes are standard symbols, named; amber numbered boxes are not to standard.') : FALLBACK, { size: 10 });
+    w.text(drawingPage ? (s.markVerdicts === true ? 'Below, a picture of each shape not to standard, then of each not identified. After them comes the drawing: green boxes are standard symbols, named; amber numbered boxes are not to standard; thin red boxes numbered R1, R2 ... are not identified.' : 'Below, a picture of each shape not to standard. After them comes the drawing: green boxes are standard symbols, named; amber numbered boxes are not to standard.') : FALLBACK, { size: 10 });
     const shapeRows = asArr(s.shapeRows).filter(r => r && typeof r === 'object');
+    const redRows = asArr(s.redRows).filter(r => r && typeof r === 'object' && isRect(r.userRect));
     if (drawingPage) {
       try { await drawPictures(w, PDFLib, fonts, doc, bytes, shapeRows, 'Not to standard: pictures'); } catch { /* the list below still says what each is */ }
+      try { await drawPictures(w, PDFLib, fonts, doc, bytes, redRows, 'Not identified: pictures', 'not-identified'); } catch { /* the list below still says what each is */ }
       const page = doc.addPage(drawingPage);
       try { drawArea(page, PDFLib, s.areaRect); } catch { /* the drawing stays, with what was drawn */ }
       try { drawStandardBoxes(page, PDFLib, fonts, asArr(s.standardRows)); } catch { /* the drawing stays, with what was drawn */ }
-      try { drawRedBoxes(page, PDFLib, asArr(s.redRows)); } catch { /* the drawing stays, with what was drawn */ }
-      try { drawBoxes(page, PDFLib, fonts, shapeRows); } catch { /* the drawing stays, with what was drawn */ }
+      try { drawBoxes(page, PDFLib, fonts, [...redRows, ...shapeRows]); } catch { /* the drawing stays, with what was drawn */ }
     }
     if (shapeRows.length) {
       w.newPage();
       w.text(str(s.drawing) + ' rev ' + str(s.rev) + ': not to standard', { size: 12, bold: true });
       w.table([{ title: 'No.', width: 26 }, { title: 'Why, and the closest standard symbol', width: 489 }],
         shapeRows.map(r => [String(count(r.no)), str(r.detail)]));
+    }
+    if (redRows.length) {
+      if (!shapeRows.length) w.newPage(); else w.gap(10);
+      w.text(str(s.drawing) + ' rev ' + str(s.rev) + ': not identified', { size: 12, bold: true });
+      w.table([{ title: 'No.', width: 26 }, { title: 'Why, and the closest standard symbol', width: 489 }],
+        redRows.map(r => ['R' + String(count(r.no)), str(r.detail)]));
     }
     w.newPage();
     w.text(str(s.drawing) + ' rev ' + str(s.rev) + ': Tags (reference)', { size: 12, bold: true });
