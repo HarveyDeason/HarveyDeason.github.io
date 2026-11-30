@@ -405,7 +405,8 @@ function prepareOne(symbol, cfg) {
   // Read from Legend Sheet 1's sample boxes (judgeOnly; lineMark for a mark repeated along a line): never swept,
   // never paired with a tag, never in the sheet's size limits. The shape check alone places them.
   const mark = typeof flags.lineMark === 'string' && flags.lineMark ? flags.lineMark : null;
-  if (flags.judgeOnly === true || mark) {
+  // A page connector is the one sample that is searched for as well: the sheet's connectors are found and checked as symbols.
+  if ((flags.judgeOnly === true && !isPageConnector(s && s.name)) || mark) {
     out.judgeOnly = true; out.lineMark = mark; out.judgeWhy = out.why;
     if (out.checkable) { out.checkable = false; out.why = 'judge-only'; }
   }
@@ -1401,6 +1402,25 @@ export function sweepSymbols(input) {
   } catch {
     return { spots: [], skipped: null, timedOut: false, rows: 0, hits: 0 };
   }
+}
+
+// ── Page connectors ──────────────────────────────────────────────────────
+/** The legend's name for a page connector: the box with a pointed end that carries a sheet's number to the next. */
+export const PAGE_CONNECTOR = 'PROCESS CONTINUATION MARKER';
+function isPageConnector(name) { return typeof name === 'string' && name.trim().toUpperCase() === PAGE_CONNECTOR; }
+
+/**
+ * What is wrong with the writing inside a page connector: '' when it is fine, else the text. A connector holds a number or nothing, so
+ * punctuation alone (the dot a standard drawing leaves where the number goes) is nothing, digits are a number, and anything with a
+ * letter in it is words. strings: the words found inside it. Never throws.
+ */
+export function connectorTextProblem(strings) {
+  try {
+    const list = Array.isArray(strings) ? strings.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()) : [];
+    const bare = list.join('').replace(/[^\p{L}\p{N}]+/gu, '');
+    if (!bare || /^\p{N}+$/u.test(bare)) return '';
+    return list.join(' ');
+  } catch { return ''; }
 }
 
 // ── Pipework left over ───────────────────────────────────────────────────
@@ -3699,6 +3719,18 @@ function checkSheetAt(input) {
         usedTag.add(a.ti);
       }
       for (const sym of symbols) if (Number.isInteger(sym.shape) && shapes[sym.shape]) sym.standard = shapes[sym.shape].standard;
+      // A page connector carries a number or nothing: words inside it are not to standard, and the reason is the text.
+      for (const sym of symbols) {
+        if (!isPageConnector(sym.name) || !Array.isArray(sym.box)) continue;
+        const bad = connectorTextProblem(words.filter(w => { const cx = w.x + w.w / 2, cy = w.y + w.h / 2; return cx >= sym.box[0] && cx <= sym.box[2] && cy >= sym.box[1] && cy <= sym.box[3]; }).map(w => w.str));
+        if (!bad) continue;
+        let sh = Number.isInteger(sym.shape) ? shapes.find(x => x.id === sym.shape) : null;
+        if (!sh) {
+          sh = { id: shapes.reduce((m, x) => Math.max(m, Number.isInteger(x.id) ? x.id : -1), -1) + 1, box: sym.box.slice(), standard: true, verdict: 'standard', reason: null, why: null, explained: 1, share: null, symbols: [symbols.indexOf(sym)], operator: null, closest: null, parts: [{ name: sym.name, role: 'body' }] };
+          shapes.push(sh); sym.shape = sh.id;
+        }
+        sh.verdict = 'not-standard'; sh.reason = { kind: 'text', text: bad }; sh.standard = false; sym.standard = false;
+      }
     }
 
     const counts = Object.fromEntries(VERDICTS.map(k => [k, 0]));

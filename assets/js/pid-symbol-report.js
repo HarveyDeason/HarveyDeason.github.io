@@ -99,7 +99,6 @@ function symbolParts(result, vt) {
   const allSymbols = shapes.map((s, n) => ({ s, n })).sort((a, b) => order(a.s) - order(b.s) || a.n - b.n).map(({ s }) => {
     const mine = asArr(s.symbols).filter(i => Number.isInteger(i) && raw[i] && typeof raw[i] === 'object' && str(raw[i].name));
     for (const i of mine) inShape.add(raw[i]);
-    if (marked && verdictOf(s) === 'not-identified' && !mine.length) return null;   // red is a count and a box, not a row
     const first = mine.length ? symbolEntry(raw[mine[0]]) : symbolEntry({});
     const names = mine.map(i => str(raw[i].name));
     if (str(obj(s.operator).name)) names.push(str(s.operator.name));
@@ -127,7 +126,7 @@ function symbolParts(result, vt) {
     detail: (marked && reasonText(s)) || (shapeWhy(s) + '; ' + closestText(s)), userRect: toUserRect(s.box, vt, MARGIN) })), notStandard: flagged.length,
     layout: 'symbols', shapeLine, standardRows: good.map(s => ({ name: nameOf(s), userRect: toUserRect(s.box, vt, MARGIN) })),
     standardCount: good.length, notStandardCount: flagged.length, notJudgedCount: late,
-    redRows: red.map(s => ({ userRect: toUserRect(s.box, vt, MARGIN) })), areaRect: area, notIdentifiedCount: red.length, markVerdicts: marked,
+    redRows: red.map(s => ({ kind: 'not-identified', label: 'Not identified', tag: '', fc: '', detail: shapeWhy(s) + '; ' + closestText(s), userRect: toUserRect(s.box, vt, MARGIN) })), areaRect: area, notIdentifiedCount: red.length, markVerdicts: marked,
     reasonLine: flagged.length && !marked ? 'Why: ' + [['left-over', 'ink left over'], ['short-line', 'line drawn short'], ['no-fit', 'no standard symbol fits']]
       .map(([k, words]) => [flagged.filter(s => s.why === k).length, words]).filter(x => x[0]).map(x => x[0] + ' ' + x[1]).join(', ') : '' };
 }
@@ -162,7 +161,8 @@ function sheetFor(o) {
 // otherwise on after the tag rows, so the drawing's boxes and the table share one count.
 function numbered(sheet) {
   const n = sheet.layout === 'symbols' ? 0 : asArr(sheet.rows).length;
-  return { ...sheet, shapeRows: asArr(sheet.shapeRows).map((r, i) => ({ ...r, no: n + i + 1 })) };
+  // The red shapes are numbered from 1 of their own (shown R1, R2 ...), after the amber ones in the report.
+  return { ...sheet, shapeRows: asArr(sheet.shapeRows).map((r, i) => ({ ...r, no: n + i + 1 })), redRows: asArr(sheet.redRows).map((r, i) => ({ ...r, no: i + 1 })) };
 }
 
 /** The whole report as plain data, from a runReport result. */
