@@ -36,6 +36,8 @@
     "pid-pack-pdf.js",
     "removeDrawings",
     "confirmDeleteSheets",
-    "data-act=\"sr-delete\""
+    "data-act=\"sr-delete\"",
+    "updateFamilyCheck",
+    "checkedFamilyIds"
   ]
 }

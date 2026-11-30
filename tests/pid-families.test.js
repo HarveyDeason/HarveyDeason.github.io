@@ -2,7 +2,7 @@
 // `legacy` is the page's original algorithm, kept here as the reference: the module must give exactly its answers, only faster.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expandPatterns, familyIndex } from '../assets/js/pid-families.js';
+import { expandPatterns, familyIndex, isRealClash, checkedFamilies } from '../assets/js/pid-families.js';
 
 function legacy(patterns, allDrawings) {
   const matched = new Set();
@@ -61,4 +61,32 @@ test('it is fast: 800 drawings, 40 families of 3 patterns, resolved in well unde
   const t = performance.now(); const idx = familyIndex(families, names); const ms = performance.now() - t;
   assert.equal(idx.owner.size, 800);
   assert.ok(ms < 500, 'took ' + Math.round(ms) + ' ms');
+});
+
+// ── Which repeated tags are real clashes ─────────────────────────────────────
+// A tag on several drawings of ONE family is expected (standard designs repeat their tags) unless that family is set to find clashes
+// (a project's drawings do not repeat tags). A tag across families, or on a drawing in no family, is always a clash.
+test('checkedFamilies: the ids of the families set to find clashes inside them', () => {
+  assert.deepEqual([...checkedFamilies([{ id: 'a', checkClashes: true }, { id: 'b' }, { id: 'c', checkClashes: false }, { id: 7, checkClashes: true }])].sort(), ['7', 'a']);
+  for (const bad of [null, undefined, 7, 'x', {}, [null, 3, 'x']]) assert.deepEqual([...checkedFamilies(bad)], []);
+});
+test('isRealClash: one drawing is no clash; repeats inside a family are expected unless that family finds clashes', () => {
+  const none = checkedFamilies([{ id: 'std' }, { id: 'proj', checkClashes: true }]);
+  assert.equal(isRealClash(['std'], none), false);
+  assert.equal(isRealClash([], none), false);
+  assert.equal(isRealClash(['std', 'std'], none), false);        // a standard family: expected repeats
+  assert.equal(isRealClash(['proj', 'proj'], none), true);       // a project family: the repeat is a clash
+  assert.equal(isRealClash(['proj', 'proj', 'proj'], none), true);
+});
+test('isRealClash: across families, or on a drawing in no family, is always a clash', () => {
+  const none = checkedFamilies([{ id: 'std' }, { id: 'proj', checkClashes: true }]);
+  assert.equal(isRealClash(['std', 'proj'], none), true);
+  assert.equal(isRealClash(['std', null], none), true);
+  assert.equal(isRealClash([null, null], none), true);
+  assert.equal(isRealClash(['std', 'other'], none), true);
+});
+test('isRealClash: hostile input never throws and is no clash', () => {
+  for (const bad of [null, undefined, 7, 'x', {}]) assert.equal(isRealClash(bad, new Set()), false);
+  assert.equal(isRealClash(['a', 'a'], null), false);
+  assert.equal(isRealClash(['a', 'a'], ['a']), true);   // an array of ids stands for a set
 });

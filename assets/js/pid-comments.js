@@ -447,7 +447,7 @@ const REGISTER_SOURCE = ['revHistory', 'deletions', 'famDeletions', 'families'];
 const REGISTER_DERIVED = ['tags', 'drawings'];
 function normFamilies(list) {
   return (Array.isArray(list) ? list : []).filter(f => f && typeof f === 'object')
-    .map(f => ({ id: String(f.id), name: f.name, patterns: Array.isArray(f.patterns) ? f.patterns : [], updatedAt: f.updatedAt || '' }))
+    .map(f => ({ id: String(f.id), name: f.name, patterns: Array.isArray(f.patterns) ? f.patterns : [], updatedAt: f.updatedAt || '', checkClashes: f.checkClashes === true }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 export function registerDiff(disk, memory) {

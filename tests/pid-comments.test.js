@@ -640,6 +640,15 @@ test('registerDiff: identical registers differ in nothing; savedAt is ignored', 
   assert.deepEqual(registerDiff(a, b), { source: [], derived: [], other: [] });
 });
 
+test('registerDiff: a family set to find clashes differs from the same family not set (an older register with no such field counts as not set)', () => {
+  const a = REG(), b = REG();
+  a.families = [{ id: 'f1', name: 'Std', patterns: ['SP1'], updatedAt: 't' }];
+  b.families = [{ id: 'f1', name: 'Std', patterns: ['SP1'], updatedAt: 't', checkClashes: false }];
+  assert.deepEqual(registerDiff(a, b).source, [], 'no field and false are the same');
+  b.families[0].checkClashes = true;
+  assert.deepEqual(registerDiff(a, b).source, ['families']);
+});
+
 test('registerDiff: tags and drawings are worked out from revHistory, so a different order of tags is a derived difference only', () => {
   const a = REG(), b = REG();
   a.tags.push({ tag: '21-V-2', pac: '21', fc: 'V', id: '2', desc: 'x', drawing: 'A', revision: 'B', type: 'valve', isReview: false });
