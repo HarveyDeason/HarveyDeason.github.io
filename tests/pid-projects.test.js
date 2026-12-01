@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   newId, safeFolderName, isDuplicateName, makeProject, parseProject, makeWorkspace, parseWorkspace, renameProject,
   classifyFolder, checkProjectId, saveGuard, summaryFrom, parseSummary, portfolioRows,
+  chooseProject, lastProjectKey, memoryOwner, needsReset, stampRegister, needsStamp,
 } from '../assets/js/pid-projects.js';
 
 const HOSTILE = [null, undefined, 7, 'x', {}, [], [null, 3]];
@@ -211,4 +212,54 @@ test('portfolioRows: ordered by name ignoring case; a project with no usable sum
   assert.equal(asObject[0].needsOpen, false);
   for (const bad of HOSTILE) assert.deepEqual(portfolioRows(bad, summaries), []);
   assert.doesNotThrow(() => portfolioRows(projects, null));
+});
+
+// ── Slice 2: helpers the page uses ───────────────────────────────────────────
+const P = (id, name) => ({ folder: name, id, name, root: false });
+
+test('chooseProject: the last one used if it is there; the only one; otherwise ask; none when there are none', () => {
+  const two = [P('p-1', 'A'), P('p-2', 'B')];
+  assert.deepEqual(chooseProject(two, 'p-2'), { open: two[1], why: 'last' });
+  assert.deepEqual(chooseProject([two[0]], 'p-9'), { open: two[0], why: 'only' });
+  assert.deepEqual(chooseProject([two[0]], undefined), { open: two[0], why: 'only' });
+  assert.deepEqual(chooseProject(two, 'p-9'), { open: null, why: 'pick' });
+  assert.deepEqual(chooseProject(two, null), { open: null, why: 'pick' });
+  assert.deepEqual(chooseProject([], 'p-1'), { open: null, why: 'none' });
+  for (const bad of HOSTILE) assert.deepEqual(chooseProject(bad, 'p-1'), { open: null, why: 'none' });
+});
+
+test('lastProjectKey: by workspace id, or by folder name when there is no workspace file yet', () => {
+  assert.equal(lastProjectKey('w-1', 'Hub'), 'pidLastProject:w-1');
+  assert.equal(lastProjectKey(null, 'Hub'), 'pidLastProject:folder:Hub');
+  assert.equal(lastProjectKey(undefined, undefined), 'pidLastProject:folder:');
+});
+
+test('memoryOwner and needsReset: memory that belongs to no folder yet is kept; memory of another project is wiped', () => {
+  assert.equal(memoryOwner('p-1'), 'p:p-1');
+  assert.equal(memoryOwner(null), 'legacy');
+  assert.equal(memoryOwner(7), 'legacy');
+  assert.equal(needsReset(null, 'p:p-1'), false);
+  assert.equal(needsReset(undefined, 'legacy'), false);
+  assert.equal(needsReset('p:p-1', 'p:p-1'), false);
+  assert.equal(needsReset('p:p-1', 'p:p-2'), true);
+  assert.equal(needsReset('legacy', 'p:p-1'), true);
+  assert.equal(needsReset('p:p-1', 'legacy'), true);
+  assert.equal(needsReset('legacy', 'legacy'), false);
+});
+
+test('stampRegister: puts the project id on a copy; with no project the same state comes back', () => {
+  const s = { version: 1, tags: [] };
+  const r = stampRegister(s, 'p-1');
+  assert.equal(r.projectId, 'p-1'); assert.equal(r.version, 1); assert.equal(s.projectId, undefined); assert.notEqual(r, s);
+  assert.equal(stampRegister(s, null), s);
+  assert.equal(stampRegister(s, ''), s);
+  assert.equal(stampRegister(null, 'p-1'), null);
+});
+
+test('needsStamp: only when a project is open and the register on disk does not carry its id', () => {
+  assert.equal(needsStamp('p-1', undefined), true);
+  assert.equal(needsStamp('p-1', ''), true);
+  assert.equal(needsStamp('p-1', 'p-1'), false);
+  assert.equal(needsStamp('p-1', 'p-2'), false);   // a different id is refused elsewhere, never overwritten here
+  assert.equal(needsStamp(null, undefined), false);
 });

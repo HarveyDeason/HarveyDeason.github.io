@@ -213,3 +213,38 @@ export function portfolioRows(projects, summaries) {
   rows.sort((a, b) => (lower(a.name) < lower(b.name) ? -1 : lower(a.name) > lower(b.name) ? 1 : lower(a.folder) < lower(b.folder) ? -1 : lower(a.folder) > lower(b.folder) ? 1 : 0));
   return rows;
 }
+
+// ── what the page needs when it opens and switches ───────────────────────────
+/** Which project to open on connect: the last one used here if it is still there, the only one, otherwise the user picks. */
+export function chooseProject(projects, lastId) {
+  const list = arr(projects).filter(p => isObj(p) && typeof p.id === 'string' && p.id);
+  if (!list.length) return { open: null, why: 'none' };
+  const last = typeof lastId === 'string' && lastId ? list.find(p => p.id === lastId) : null;
+  if (last) return { open: last, why: 'last' };
+  if (list.length === 1) return { open: list[0], why: 'only' };
+  return { open: null, why: 'pick' };
+}
+
+/** The browser-storage key under which the last project opened in a workspace is remembered (per person, never in the shared folder). */
+export function lastProjectKey(workspaceId, folderName) {
+  return 'pidLastProject:' + (typeof workspaceId === 'string' && workspaceId ? workspaceId : 'folder:' + str(folderName));
+}
+
+/** Who the data in memory belongs to: a project, or 'legacy' (a register with no project). */
+export function memoryOwner(projectId) {
+  return typeof projectId === 'string' && projectId ? 'p:' + projectId : 'legacy';
+}
+/** Must memory be wiped before connecting to `token`? Only when it belongs to someone else: memory that belongs to no folder yet is kept. */
+export function needsReset(owner, token) {
+  return typeof owner === 'string' && owner !== '' && owner !== token;
+}
+
+/** A copy of a register's state carrying the project id (the same state back when there is no id). */
+export function stampRegister(state, projectId) {
+  if (!isObj(state) || typeof projectId !== 'string' || !projectId) return state;
+  return Object.assign({}, state, { projectId });
+}
+/** Must the next save be written even if nothing else changed, to put the project id on the register? */
+export function needsStamp(projectId, onDiskId) {
+  return typeof projectId === 'string' && projectId !== '' && (typeof onDiskId !== 'string' || onDiskId === '');
+}
