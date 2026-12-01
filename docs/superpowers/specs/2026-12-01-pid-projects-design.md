@@ -1,6 +1,7 @@
 # P&ID tool: projects (one register per project, with a switcher)
 
-Status: draft for approval. Nothing is built.
+Status: draft for approval. Nothing is built. Updated after the user's answers: the folder chip reads "linked to hub", copies (not a shared
+library) are accepted, and "last saved by" is wanted.
 
 ## Why
 
@@ -81,7 +82,7 @@ same safety.
     project.json              { format: 1, id, name, createdAt, renamedAt }   id is permanent and random
     register.json             as today, plus "projectId": the id above
     archive/  backups/  standards/  libraries/        as today
-    summary.json              { format: 1, projectId, savedAt, drawings, tags, clashes, review, sheetsChecked, sheetsTotal, redShapes }
+    summary.json              { format: 1, projectId, savedAt, savedBy, drawings, tags, clashes, review, sheetsChecked, sheetsTotal, redShapes }
 ```
 
 - The project list is found by scanning the top folder's subfolders for `project.json`. There is no shared list file to conflict over.
@@ -102,8 +103,13 @@ same safety.
 - A subfolder that has `register.json` but no `project.json` is an *unmarked register*. The tool lists every one of them (no more silent
   "first one wins") and offers **Use as a project**, prefilled with the folder's name.
 - Adopting writes `project.json` and stamps `projectId` into `register.json` and `summary.json`. Nothing is moved, copied or deleted.
-- If the user's current folder is the register itself, the tool asks them to connect the folder that contains it, then adopts it the same
-  way. (To confirm with the user, see Open items.)
+- The user's folder is a hub root ("linked to hub"), so there are two shapes to handle. **(a) The register is in a subfolder** (conventionally
+  `P&ID Register`): that subfolder is adopted in place and becomes project one; new projects sit beside it. **(b) `register.json` sits
+  directly beside `hub-data.json`** (the combined layout): nothing can be moved safely from a browser, so the top folder itself is project
+  one (it gets a `project.json`, and is listed first as a *root project*), and new projects are subfolders. Its own `archive/`, `backups/`,
+  `standards/` and `libraries/` are never mistaken for projects because they have no `project.json`.
+- A plain legacy folder (register folder connected directly, no `hub-data.json`) keeps working as a single project; the tool asks them to
+  connect the folder that contains it to set up projects.
 - `workspace.json` is created on first adoption or first new project.
 
 ### Switching, and keeping projects apart
@@ -131,7 +137,8 @@ on the page.
 ### New project
 
 A **New project** dialog: name, then options if another project exists:
-- Start with the **symbol library and standards** from [project] (copied into the new project's folder).
+- Start with the **symbol library and standards** from [project] (copied into the new project's folder; the existing project's own files are
+  never touched).
 - Start with the **families** from [project] (copied; drawings are not).
 
 Both default on when a project exists. A new project is created as a folder with `project.json` first; its `register.json` is written on the
@@ -145,14 +152,23 @@ read of the list; the id keeps both sides referring to the same project.
 ### Portfolio (start screen)
 
 One row per project, read only from each project's `summary.json`:
-**Project name · Drawings · Tags · Real clashes · For review · Symbol check (sheets checked of total, red shapes) · Last saved.**
+**Project name · Drawings · Tags · Real clashes · For review · Symbol check (sheets checked of total, red shapes) · Last saved (date, and by whom).**
 Click a row to open it. A project with no summary yet shows "Open to update". The numbers are a snapshot as of that project's last save,
-with the date shown. The overview never loads another project's tags. (Whether the tool knows *who* saved is to be checked; the date alone
-is enough if it does not.) The summary is rewritten, atomically, on every successful save of its project.
+with the date shown. The overview never loads another project's tags. The summary is rewritten, atomically, on every successful save of
+its project.
+
+### Who saved
+
+The tool records no author today (the only name it keeps is the "checked by" typed into a symbol report, in the browser). So:
+- The first time someone opens a project in a browser, a small prompt asks for **their name** (prefilled from the "checked by" name when
+  there is one). It is kept in that browser, not in the shared folder, can be changed from the project menu, and may be left blank
+  (then only the date shows).
+- Each save stamps `savedBy` and `savedAt` into `summary.json`, so the start screen can show them. The name never goes into
+  `register.json`, so existing registers and exports are unchanged.
 
 ## Decisions I made (flag any you disagree with)
 
-- **Copy, not share, for the symbol library and standards.** Earlier in the discussion a shared copy at the top was proposed. A copy per
+- **Copy, not share, for the symbol library and standards** (confirmed by the user). Earlier in the discussion a shared copy at the top was proposed. A copy per
   project needs no change to where the standards code reads and writes, cannot let a legend edit change another site's results, and fits
   the "no leakage" priority. The cost is that a legend update must be applied per project; an "update from project X" action can follow.
 - **Project list by scanning, not a list file**, and **last project per browser**, for the shared-folder reasons above.
@@ -186,9 +202,14 @@ is enough if it does not.) The summary is rewritten, atomically, on every succes
 - The layout of the start screen and switcher, within the tool's existing look.
 - File naming inside exports, as long as the project name is on every one.
 
+## Within a project, nothing else changes
+
+The Tags table, PAC dashboard, next-tag suggester, clash checks, families, sheets, symbol check and reports all work from the one loaded
+project (`allTags`, `drawings`, `families` and the rest), so each simply relates to the current project. Starting a project empty gives
+empty versions of all of them.
+
 ## Open items for the user
 
-1. Is your current folder the **register folder itself** (connected directly), or a **top folder with a `P&ID Register` subfolder** beside
-   `hub-data.json`? Adoption is smoother in the second case.
-2. Is the symbol-library-and-standards copy (instead of a shared one) acceptable for now?
-3. Does the tool know who saved (for "last saved by"), or should it be the date only?
+1. Is `register.json` in a **subfolder** (such as `P&ID Register`) of your hub folder, or **directly beside `hub-data.json`**? Both are
+   handled; the subfolder case is cleaner. The user does not know yet; to be seen in Explorer at build time, and the tool can say which it
+   found.
