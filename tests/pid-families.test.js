@@ -2,7 +2,7 @@
 // `legacy` is the page's original algorithm, kept here as the reference: the module must give exactly its answers, only faster.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expandPatterns, familyIndex, isRealClash, checkedFamilies } from '../assets/js/pid-families.js';
+import { expandPatterns, familyIndex, isRealClash, checkedFamilies, explainClash } from '../assets/js/pid-families.js';
 
 function legacy(patterns, allDrawings) {
   const matched = new Set();
@@ -89,4 +89,47 @@ test('isRealClash: hostile input never throws and is no clash', () => {
   for (const bad of [null, undefined, 7, 'x', {}]) assert.equal(isRealClash(bad, new Set()), false);
   assert.equal(isRealClash(['a', 'a'], null), false);
   assert.equal(isRealClash(['a', 'a'], ['a']), true);   // an array of ids stands for a set
+});
+
+// ── Saying why a repeated tag is, or is not, a clash ─────────────────────────
+const at = (drawing, famId, famName) => ({ drawing, famId: famId || null, famName: famName || '' });
+test('explainClash: all in one family that expects repeats: not a clash, and it says which family', () => {
+  const r = explainClash('21-V-1', [at('A', 'f1', 'Std'), at('B', 'f1', 'Std')], new Set());
+  assert.equal(r.real, false);
+  assert.ok(r.text.includes('21-V-1 is on 2 drawings') && r.text.includes('A (family Std)') && r.text.includes('B (family Std)'), r.text);
+  assert.ok(/not a clash/i.test(r.text) && r.text.includes('Std'), r.text);
+});
+
+test('explainClash: all in one family that is set to find clashes inside it: a clash, and it says to untick it', () => {
+  const r = explainClash('21-V-1', [at('A', 'f1', 'Proj'), at('B', 'f1', 'Proj')], new Set(['f1']));
+  assert.equal(r.real, true);
+  assert.ok(/set to (find|report)/i.test(r.text) && /untick/i.test(r.text) && r.text.includes('Proj'), r.text);
+});
+
+test('explainClash: a drawing in no family makes it a clash, and names the drawings in no family', () => {
+  const r = explainClash('21-V-1', [at('A', 'f1', 'Std'), at('B', 'f1', 'Std'), at('OTHER-1'), at('OTHER-2')], new Set());
+  assert.equal(r.real, true);
+  assert.ok(r.text.includes('OTHER-1 (no family)') && /in no family/i.test(r.text) && /OTHER-1, OTHER-2/.test(r.text), r.text);
+});
+
+test('explainClash: drawings of different families make it a clash, and names the families', () => {
+  const r = explainClash('21-V-1', [at('A', 'f1', 'Std'), at('B', 'f2', 'Other std')], new Set());
+  assert.equal(r.real, true);
+  assert.ok(/different families/i.test(r.text) && r.text.includes('Std') && r.text.includes('Other std'), r.text);
+});
+
+test('explainClash: it agrees with isRealClash in every case, long lists are cut, and hostile input never throws', () => {
+  const sets = [new Set(), new Set(['f1'])];
+  const cases = [[at('A', 'f1', 'S'), at('B', 'f1', 'S')], [at('A', 'f1', 'S'), at('B')], [at('A'), at('B')], [at('A', 'f1', 'S'), at('B', 'f2', 'T')], [at('A', 'f1', 'S'), at('A', 'f1', 'S')]];
+  for (const ent of cases) for (const checked of sets) assert.equal(explainClash('T', ent, checked).real, isRealClash(ent.map(e => e.famId), checked), JSON.stringify([ent, [...checked]]));
+  const many = Array.from({ length: 30 }, (_, i) => at('D' + i, 'f1', 'S'));
+  const t = explainClash('T', many, new Set()).text;
+  assert.ok(t.includes('30 drawings') && /and 2[0-9] more|and 22 more/.test(t) && t.split('\n').length < 20, t);
+  for (const bad of [null, undefined, 7, 'x', {}, [null, 3, { drawing: 4 }]]) { const r = explainClash('T', bad, null); assert.equal(typeof r.text, 'string'); assert.equal(typeof r.real, 'boolean'); }
+});
+
+test('explainClash: a tag repeated on one drawing says so', () => {
+  const r = explainClash('21-V-1', [at('A'), at('A')], new Set());
+  assert.equal(r.real, true);
+  assert.ok(/more than once/i.test(r.text) && r.text.includes('A'), r.text);
 });

@@ -38,6 +38,7 @@
     "confirmDeleteSheets",
     "data-act=\"sr-delete\"",
     "updateFamilyCheck",
+    "clashWhy",
     "checkedFamilyIds",
     "findUnmarkedTags",
     "checkTagsOf",

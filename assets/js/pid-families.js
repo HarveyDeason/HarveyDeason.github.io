@@ -87,3 +87,41 @@ export function isRealClash(famIds, checked) {
     return set.has(String(first));
   } catch { return false; }
 }
+
+const LIST_MAX = 8;   // drawings named in an explanation; the rest are counted
+const join = (names, max) => (names.length > max ? names.slice(0, max).join(', ') + ' and ' + (names.length - max) + ' more' : names.join(', '));
+
+/**
+ * Why a tag repeated on the register is, or is not, a clash, in words for a tooltip: { real, text }. entries: one per place the tag is
+ * registered, { drawing, famId (null for no family), famName }. checked: the family ids that find clashes inside them (as for
+ * isRealClash, which decides `real`). The text lists the drawings with their families, then the reason. Never throws.
+ */
+export function explainClash(tag, entries, checked) {
+  try {
+    const list = arr(entries).filter(e => e && typeof e === 'object' && typeof e.drawing === 'string');
+    const famIds = list.map(e => (e.famId == null ? null : e.famId));
+    const real = isRealClash(famIds, checked);
+    const t = typeof tag === 'string' ? tag : '';
+    const drawings = [];
+    for (const e of list) if (!drawings.some(d => d.drawing === e.drawing)) drawings.push(e);
+    const label = e => e.drawing + ' (' + (e.famId == null ? 'no family' : 'family ' + (e.famName || String(e.famId))) + ')';
+    const lines = [];
+    if (drawings.length === 1) lines.push(t + ' is registered ' + list.length + ' times on ' + label(drawings[0]) + '.');
+    else {
+      lines.push(t + ' is on ' + drawings.length + ' drawings:');
+      for (const e of drawings.slice(0, LIST_MAX)) lines.push('• ' + label(e));
+      if (drawings.length > LIST_MAX) lines.push('…and ' + (drawings.length - LIST_MAX) + ' more');
+    }
+    lines.push('');
+    const ids = [...new Set(famIds.map(f => (f == null ? '' : String(f))))];
+    const noFamily = drawings.filter(e => e.famId == null).map(e => e.drawing);
+    const names = [...new Set(drawings.filter(e => e.famId != null).map(e => e.famName || String(e.famId)))];
+    if (list.length < 2) lines.push('Registered once: not a clash.');
+    else if (drawings.length === 1 && real) lines.push('A clash: it appears more than once on the same drawing.');
+    else if (!real) lines.push('Not a clash: all in family "' + (names[0] || '') + '", where a repeated tag is expected (a standard product reuses its tags).');
+    else if (ids.length === 1 && noFamily.length === 0) lines.push('A clash: family "' + (names[0] || '') + '" is set to report repeated tags as clashes. Untick it on the Families tab to expect repeats there.');
+    else if (noFamily.length) lines.push('A clash: ' + join(noFamily, 3) + (noFamily.length === 1 ? ' is' : ' are') + ' in no family. A repeat is expected only inside one family.');
+    else lines.push('A clash: in different families (' + join(names, 4) + '). A repeat is expected only inside one family.');
+    return { real, text: lines.join('\n') };
+  } catch { return { real: false, text: '' }; }
+}
