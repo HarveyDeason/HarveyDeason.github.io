@@ -8,6 +8,7 @@ import {
   chooseProject, lastProjectKey, memoryOwner, needsReset, stampRegister, needsStamp,
   freshFamilies, starterRegister, COPY_LIBRARY, isSafeEntryName,
   canDeleteProject, confirmMatches, adoptedId,
+  formatWhen, savedLine, checkLine, reportTotals,
 } from '../assets/js/pid-projects.js';
 
 const HOSTILE = [null, undefined, 7, 'x', {}, [], [null, 3]];
@@ -348,4 +349,43 @@ test('adoptedId: the project id a register already carries, so adopting it again
   assert.equal(adoptedId('{"projectId":7}'), null);
   assert.equal(adoptedId('{'), null);
   for (const bad of HOSTILE) assert.equal(adoptedId(bad), null);
+});
+
+// ── Slice 4: the summary's symbol check, and how the start screen words things ──
+test('summaryFrom and parseSummary carry when the symbol check was last run; an older summary without it reads as never', () => {
+  const s = summaryFrom({ projectId: 'p-1', checkedAt: '2026-11-28T10:00:00.000Z', sheetsChecked: 9, sheetsTotal: 12, redShapes: 4 });
+  assert.equal(s.checkedAt, '2026-11-28T10:00:00.000Z');
+  assert.equal(summaryFrom({ projectId: 'p-1', checkedAt: 7 }).checkedAt, '');
+  const old = JSON.stringify({ format: 1, projectId: 'p-1', savedAt: 'x', drawings: 2 });
+  assert.equal(parseSummary(old, 'p-1').summary.checkedAt, '');
+  assert.deepEqual(parseSummary(JSON.stringify(s), 'p-1').summary, s);
+});
+
+test('formatWhen: day, month name, year and the time, in the time zone asked for; nothing for what is not a date', () => {
+  assert.equal(formatWhen('2026-11-28T14:05:00.000Z', 'UTC'), '28 Nov 2026, 14:05');
+  assert.equal(formatWhen('2026-03-01T09:07:00.000Z', 'UTC'), '1 Mar 2026, 09:07');
+  assert.equal(formatWhen('2026-06-01T23:30:00.000Z', 'Europe/London'), '2 Jun 2026, 00:30');
+  for (const bad of ['', 'nope', null, undefined, 7, {}]) assert.equal(formatWhen(bad, 'UTC'), '');
+});
+
+test('savedLine: when it was saved and by whom; just the date when no name; nothing when never saved', () => {
+  assert.equal(savedLine({ savedAt: '2026-11-28T14:05:00.000Z', savedBy: 'Sam' }, 'UTC'), '28 Nov 2026, 14:05 · Sam');
+  assert.equal(savedLine({ savedAt: '2026-11-28T14:05:00.000Z', savedBy: '' }, 'UTC'), '28 Nov 2026, 14:05');
+  assert.equal(savedLine({ savedAt: '', savedBy: 'Sam' }, 'UTC'), '');
+  for (const bad of HOSTILE) assert.equal(savedLine(bad, 'UTC'), '');
+});
+
+test('checkLine: sheets checked of the project, the red shapes, and the day; nothing when never run', () => {
+  const at = '2026-11-28T10:00:00.000Z';
+  assert.equal(checkLine({ checkedAt: at, sheetsChecked: 9, sheetsTotal: 12, redShapes: 4 }, 'UTC'), '9 of 12 sheets · 4 red shapes · 28 Nov 2026');
+  assert.equal(checkLine({ checkedAt: at, sheetsChecked: 1, sheetsTotal: 1, redShapes: 1 }, 'UTC'), '1 of 1 sheet · 1 red shape · 28 Nov 2026');
+  assert.equal(checkLine({ checkedAt: at, sheetsChecked: 9, sheetsTotal: 12, redShapes: 0 }, 'UTC'), '9 of 12 sheets · no red shapes · 28 Nov 2026');
+  assert.equal(checkLine({ checkedAt: '', sheetsChecked: 9, sheetsTotal: 12, redShapes: 4 }, 'UTC'), '');
+  for (const bad of HOSTILE) assert.equal(checkLine(bad, 'UTC'), '');
+});
+
+test('reportTotals: the sheets checked and the red shapes found, from a finished report; zero for anything unusable', () => {
+  assert.deepEqual(reportTotals({ run: { checked: 3 }, sheets: [{ redRows: [1, 2] }, { redRows: [] }, {}, null, { redRows: [7] }] }), { sheetsChecked: 3, redShapes: 3 });
+  assert.deepEqual(reportTotals({ run: {}, sheets: [] }), { sheetsChecked: 0, redShapes: 0 });
+  for (const bad of HOSTILE) assert.deepEqual(reportTotals(bad), { sheetsChecked: 0, redShapes: 0 });
 });

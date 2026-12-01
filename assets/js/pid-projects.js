@@ -176,6 +176,7 @@ export function summaryFrom(x) {
     format: FORMAT, projectId: x.projectId, savedAt: str(x.savedAt), savedBy: str(x.savedBy).trim().slice(0, BY_MAX),
     drawings: count(x.drawings), tags: count(x.tags), clashes: count(x.clashes), review: count(x.review),
     sheetsChecked: count(x.sheetsChecked), sheetsTotal: count(x.sheetsTotal), redShapes: count(x.redShapes),
+    checkedAt: str(x.checkedAt),
   };
 }
 
@@ -311,4 +312,47 @@ export function adoptedId(registerText) {
     const o = JSON.parse(registerText);
     return isObj(o) && typeof o.projectId === 'string' && o.projectId ? o.projectId : null;
   } catch { return null; }
+}
+
+// ── how the start screen words things ────────────────────────────────────────
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+function partsOf(iso, timeZone) {
+  if (typeof iso !== 'string' || !iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  try {
+    const o = { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+    if (timeZone) o.timeZone = timeZone;
+    const p = {};
+    for (const x of new Intl.DateTimeFormat('en-GB', o).formatToParts(d)) p[x.type] = x.value;
+    return p;
+  } catch { return null; }
+}
+/** '28 Nov 2026, 14:05' in the time zone given (the viewer's own by default); '' when not a date. */
+export function formatWhen(iso, timeZone) {
+  const p = partsOf(iso, timeZone);
+  return p ? p.day + ' ' + p.month + ' ' + p.year + ', ' + p.hour + ':' + p.minute : '';
+}
+/** When a project was last saved and by whom: '28 Nov 2026, 14:05 · Sam', just the date with no name, '' when never. */
+export function savedLine(summary, timeZone) {
+  if (!isObj(summary)) return '';
+  const when = formatWhen(summary.savedAt, timeZone);
+  if (!when) return '';
+  const by = str(summary.savedBy).trim();
+  return by ? when + ' · ' + by : when;
+}
+/** The last symbol check: '9 of 12 sheets · 4 red shapes · 28 Nov 2026'; '' when it has never been run. */
+export function checkLine(summary, timeZone) {
+  if (!isObj(summary)) return '';
+  const p = partsOf(summary.checkedAt, timeZone);
+  if (!p) return '';
+  const checked = count(summary.sheetsChecked), total = count(summary.sheetsTotal), red = count(summary.redShapes);
+  return checked + ' of ' + plural(total, 'sheet', 'sheets') + ' · ' + (red ? plural(red, 'red shape', 'red shapes') : 'no red shapes') + ' · ' + p.day + ' ' + p.month + ' ' + p.year;
+}
+/** The sheets checked and the red shapes found by a finished symbol report (its model); zero for anything unusable. */
+export function reportTotals(model) {
+  const m = isObj(model) ? model : {};
+  const run = isObj(m.run) ? m.run : {};
+  const red = arr(m.sheets).reduce((n, s) => n + (isObj(s) ? arr(s.redRows).length : 0), 0);
+  return { sheetsChecked: count(run.checked), redShapes: red };
 }
