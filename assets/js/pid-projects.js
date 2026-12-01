@@ -282,3 +282,33 @@ export const COPY_LIBRARY = { files: ['symbol-library.json', 'standard-pack.json
 export function isSafeEntryName(name) {
   return typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && !/[\\/:]/.test(name);
 }
+
+// ── deleting a project, and adopting a register that already carries an id ───
+/**
+ * May this project be deleted from the list in the connected folder? The open project never. A project in a folder of its own is deleted by
+ * removing that folder (mode 'folder'); the project that IS the connected folder only has its marker removed (mode 'marker'), since the
+ * folder holds everything else. A folder name that could reach outside the connected folder is refused ('unsafe').
+ */
+export function canDeleteProject(project, openId) {
+  if (!isObj(project) || typeof project.id !== 'string' || !project.id) return { ok: false, reason: 'unknown' };
+  if (typeof openId === 'string' && openId && project.id === openId) return { ok: false, reason: 'open' };
+  if (project.root === true) return { ok: true, mode: 'marker' };
+  if (!isSafeEntryName(project.folder)) return { ok: false, reason: 'unsafe' };
+  return { ok: true, mode: 'folder' };
+}
+
+/** Has the name been typed back to confirm? Ignores case and surrounding spaces; an empty name never matches. */
+export function confirmMatches(typed, name) {
+  if (typeof typed !== 'string' || typeof name !== 'string') return false;
+  const t = typed.trim().toLowerCase(), n = name.trim().toLowerCase();
+  return n !== '' && t === n;
+}
+
+/** The project id a register.json (its text) already carries, or null. Adopting such a register keeps that id, so the stamp and the project agree. */
+export function adoptedId(registerText) {
+  if (typeof registerText !== 'string') return null;
+  try {
+    const o = JSON.parse(registerText);
+    return isObj(o) && typeof o.projectId === 'string' && o.projectId ? o.projectId : null;
+  } catch { return null; }
+}
