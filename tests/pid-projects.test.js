@@ -247,7 +247,11 @@ test('memoryOwner and needsReset: memory that belongs to no folder yet is kept; 
   assert.equal(needsReset('p:p-1', 'p:p-2'), true);
   assert.equal(needsReset('legacy', 'p:p-1'), true);
   assert.equal(needsReset('p:p-1', 'legacy'), true);
-  assert.equal(needsReset('legacy', 'legacy'), false);
+  assert.equal(needsReset('legacy', 'legacy'), false);                 // the same plain register, or not known to differ
+  assert.equal(needsReset('legacy', 'legacy', true), false);           // the same folder again: merged, as always
+  assert.equal(needsReset('legacy', 'legacy', false), true);           // a different plain register folder: wiped, never merged
+  assert.equal(needsReset('p:p-1', 'p:p-1', false), false);            // the folder check only decides between plain registers
+  assert.equal(needsReset(null, 'legacy', false), false);              // memory that belongs to no folder yet is still kept
 });
 
 test('stampRegister: puts the project id on a copy; with no project the same state comes back', () => {
