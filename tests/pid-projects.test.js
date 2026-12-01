@@ -6,6 +6,7 @@ import {
   newId, safeFolderName, isDuplicateName, makeProject, parseProject, makeWorkspace, parseWorkspace, renameProject,
   classifyFolder, checkProjectId, saveGuard, summaryFrom, parseSummary, portfolioRows,
   chooseProject, lastProjectKey, memoryOwner, needsReset, stampRegister, needsStamp,
+  freshFamilies, starterRegister, COPY_LIBRARY, isSafeEntryName,
 } from '../assets/js/pid-projects.js';
 
 const HOSTILE = [null, undefined, 7, 'x', {}, [], [null, 3]];
@@ -262,4 +263,52 @@ test('needsStamp: only when a project is open and the register on disk does not 
   assert.equal(needsStamp('p-1', 'p-1'), false);
   assert.equal(needsStamp('p-1', 'p-2'), false);   // a different id is refused elsewhere, never overwritten here
   assert.equal(needsStamp(null, undefined), false);
+});
+
+// ── Slice 3: starting a project from another ─────────────────────────────────
+test('freshFamilies: copies of the families with new ids, the same names, patterns and clash setting, stamped now', () => {
+  let n = 0;
+  const src = [
+    { id: 'f1', name: 'Std', patterns: ['SP50-SP60', 'XX'], checkClashes: false, updatedAt: 'old' },
+    { id: 'f2', name: ' Proj ', patterns: ['P-'], checkClashes: true },
+  ];
+  const r = freshFamilies(src, () => 'new' + (++n), 'NOW');
+  assert.deepEqual(r, [
+    { id: 'new1', name: 'Std', patterns: ['SP50-SP60', 'XX'], checkClashes: false, updatedAt: 'NOW' },
+    { id: 'new2', name: 'Proj', patterns: ['P-'], checkClashes: true, updatedAt: 'NOW' },
+  ]);
+  assert.equal(src[0].id, 'f1'); assert.equal(src[1].name, ' Proj ');   // the source is not changed
+  r[0].patterns.push('Z'); assert.deepEqual(src[0].patterns, ['SP50-SP60', 'XX']);   // and the copy shares nothing with it
+});
+
+test('freshFamilies: nameless, non-object and badly shaped entries are dropped; the clash setting is only true when it is true', () => {
+  const r = freshFamilies([null, 7, { name: '' }, { id: 'x' }, { name: 'A', patterns: 'x', checkClashes: 'yes' }, { name: 'B', patterns: [1, 'ok', null] }], () => 'i', 'NOW');
+  assert.deepEqual(r.map(f => f.name), ['A', 'B']);
+  assert.deepEqual(r[0].patterns, []); assert.equal(r[0].checkClashes, false);
+  assert.deepEqual(r[1].patterns, ['ok']);
+  for (const bad of HOSTILE) assert.deepEqual(freshFamilies(bad, () => 'i', 'NOW'), []);
+});
+
+test('freshFamilies: every copy gets its own id even if the id source repeats', () => {
+  const r = freshFamilies([{ name: 'A' }, { name: 'B' }, { name: 'C' }], () => 'same', 'NOW');
+  assert.equal(new Set(r.map(f => f.id)).size, 3);
+});
+
+test('starterRegister: an empty register carrying the project id and the families, nothing else', () => {
+  const fam = [{ id: 'f1', name: 'A', patterns: [], checkClashes: false, updatedAt: 'NOW' }];
+  assert.deepEqual(starterRegister({ projectId: 'p-1', families: fam, now: 'NOW' }),
+    { version: 1, savedAt: 'NOW', projectId: 'p-1', drawings: {}, tags: [], revHistory: {}, deletions: {}, famDeletions: {}, families: fam });
+  assert.deepEqual(starterRegister({ projectId: 'p-1', now: 'NOW' }).families, []);
+  assert.equal(starterRegister({ families: fam, now: 'NOW' }), null);   // no project id, no register
+  for (const bad of HOSTILE) assert.equal(starterRegister(bad), null);
+});
+
+test('COPY_LIBRARY and isSafeEntryName: only the library and standards are copied, never backups, and never a name that leaves the folder', () => {
+  assert.deepEqual(COPY_LIBRARY.files, ['symbol-library.json', 'standard-pack.json']);
+  assert.deepEqual(COPY_LIBRARY.dirs, ['standards', 'libraries']);
+  assert.equal(COPY_LIBRARY.dirs.includes('backups'), false); assert.equal(COPY_LIBRARY.dirs.includes('archive'), false);
+  assert.equal(isSafeEntryName('index.json'), true);
+  assert.equal(isSafeEntryName('0123456789ab.json'), true);
+  const BS = String.fromCharCode(92);
+  for (const bad of ['', '.', '..', 'a/b', 'a' + BS + 'b', '..' + BS + 'x', 'c:evil', null, undefined, 7, {}]) assert.equal(isSafeEntryName(bad), false, String(bad));
 });
