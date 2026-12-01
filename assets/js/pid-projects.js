@@ -235,9 +235,16 @@ export function lastProjectKey(workspaceId, folderName) {
 export function memoryOwner(projectId) {
   return typeof projectId === 'string' && projectId ? 'p:' + projectId : 'legacy';
 }
-/** Must memory be wiped before connecting to `token`? Only when it belongs to someone else: memory that belongs to no folder yet is kept. */
-export function needsReset(owner, token) {
-  return typeof owner === 'string' && owner !== '' && owner !== token;
+/**
+ * Must memory be wiped before connecting to `token`? When it belongs to someone else: another project, or a plain register and now a project
+ * (or the reverse). Two plain registers are told apart by `sameFolder`, the page's answer to "is this the folder the memory came from?":
+ * false means a different folder, so wipe; true or not known means the same, so merge as always. Memory that belongs to no folder yet
+ * (sheets imported before connecting) is kept.
+ */
+export function needsReset(owner, token, sameFolder) {
+  if (typeof owner !== 'string' || owner === '') return false;
+  if (owner !== token) return true;
+  return owner === 'legacy' && sameFolder === false;
 }
 
 /** A copy of a register's state carrying the project id (the same state back when there is no id). */

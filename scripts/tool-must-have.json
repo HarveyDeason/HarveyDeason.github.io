@@ -51,6 +51,8 @@
     "portfolioDialog",
     "writeSummary",
     "askUserNameOnce",
+    "memoryOwnerDir",
+    "isSameEntry",
     "window.PidProjects = m",
     "checkedFamilyIds",
     "findUnmarkedTags",
