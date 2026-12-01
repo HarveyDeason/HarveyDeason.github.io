@@ -7,6 +7,7 @@ import {
   classifyFolder, checkProjectId, saveGuard, summaryFrom, parseSummary, portfolioRows,
   chooseProject, lastProjectKey, memoryOwner, needsReset, stampRegister, needsStamp,
   freshFamilies, starterRegister, COPY_LIBRARY, isSafeEntryName,
+  canDeleteProject, confirmMatches, adoptedId,
 } from '../assets/js/pid-projects.js';
 
 const HOSTILE = [null, undefined, 7, 'x', {}, [], [null, 3]];
@@ -311,4 +312,40 @@ test('COPY_LIBRARY and isSafeEntryName: only the library and standards are copie
   assert.equal(isSafeEntryName('0123456789ab.json'), true);
   const BS = String.fromCharCode(92);
   for (const bad of ['', '.', '..', 'a/b', 'a' + BS + 'b', '..' + BS + 'x', 'c:evil', null, undefined, 7, {}]) assert.equal(isSafeEntryName(bad), false, String(bad));
+});
+
+// ── Deleting a project ───────────────────────────────────────────────────────
+const D = (folder, id, root) => ({ folder, id, name: folder || 'Top', root: !!root });
+test('canDeleteProject: another project may be deleted; the open one never; the top folder only has its marker removed', () => {
+  assert.deepEqual(canDeleteProject(D('Beta', 'p-b'), 'p-a'), { ok: true, mode: 'folder' });
+  assert.deepEqual(canDeleteProject(D('Alpha', 'p-a'), 'p-a'), { ok: false, reason: 'open' });
+  assert.deepEqual(canDeleteProject(D('', 'p-r', true), 'p-a'), { ok: true, mode: 'marker' });
+  assert.deepEqual(canDeleteProject(D('', 'p-r', true), 'p-r'), { ok: false, reason: 'open' });
+});
+
+test('canDeleteProject: a folder name that could reach outside the workspace, or a project with no folder name, is refused', () => {
+  const BS = String.fromCharCode(92);
+  for (const folder of ['..', '.', 'a/b', 'a' + BS + 'b', 'c:x']) assert.deepEqual(canDeleteProject(D(folder, 'p-b'), 'p-a'), { ok: false, reason: 'unsafe' }, folder);
+  assert.deepEqual(canDeleteProject({ folder: 'Beta', id: '', name: 'x', root: false }, 'p-a'), { ok: false, reason: 'unknown' });
+  for (const bad of HOSTILE) assert.equal(canDeleteProject(bad, 'p-a').ok, false);
+  assert.equal(canDeleteProject(D('Beta', 'p-b'), null).ok, true);   // nothing open (not connected to a project): still just not the open one
+});
+
+test('confirmMatches: the name typed back, ignoring case and surrounding spaces; empty never matches', () => {
+  assert.equal(confirmMatches('  beta site ', 'Beta Site'), true);
+  assert.equal(confirmMatches('Beta Site', 'Beta Site'), true);
+  assert.equal(confirmMatches('Beta', 'Beta Site'), false);
+  assert.equal(confirmMatches('', ''), false);
+  assert.equal(confirmMatches('   ', '   '), false);
+  for (const bad of HOSTILE) assert.equal(confirmMatches(bad, 'Beta'), false);
+  assert.equal(confirmMatches('Beta', null), false);
+});
+
+test('adoptedId: the project id a register already carries, so adopting it again keeps its id; none when it has no usable one', () => {
+  assert.equal(adoptedId('{"version":1,"projectId":"p-0123456789abcdef","tags":[]}'), 'p-0123456789abcdef');
+  assert.equal(adoptedId('{"version":1}'), null);
+  assert.equal(adoptedId('{"projectId":""}'), null);
+  assert.equal(adoptedId('{"projectId":7}'), null);
+  assert.equal(adoptedId('{'), null);
+  for (const bad of HOSTILE) assert.equal(adoptedId(bad), null);
 });

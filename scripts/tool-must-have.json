@@ -46,6 +46,8 @@
     "startFromProject",
     "renameProjectFlow",
     "newProjectDialog",
+    "deleteProjectFlow",
+    "performProjectDelete",
     "window.PidProjects = m",
     "checkedFamilyIds",
     "findUnmarkedTags",
