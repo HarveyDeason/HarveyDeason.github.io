@@ -248,3 +248,37 @@ export function stampRegister(state, projectId) {
 export function needsStamp(projectId, onDiskId) {
   return typeof projectId === 'string' && projectId !== '' && (typeof onDiskId !== 'string' || onDiskId === '');
 }
+
+// ── starting a new project from another ──────────────────────────────────────
+/**
+ * Copies of families for a new project: new ids (so comments on a family in one project never show on another's), the same name, patterns
+ * and clash setting, stamped `now`. Entries without a name are dropped. The source is not changed and the copies share nothing with it.
+ */
+export function freshFamilies(families, newId, now) {
+  const out = [], used = new Set();
+  for (const f of arr(families)) {
+    if (!isObj(f)) continue;
+    const name = str(f.name).trim();
+    if (!name) continue;
+    let id = '';
+    try { id = str(typeof newId === 'function' ? newId() : ''); } catch { id = ''; }
+    if (!id || used.has(id)) id = 'f' + (used.size + 1) + '-' + Math.random().toString(36).slice(2, 8);
+    used.add(id);
+    out.push({ id, name, patterns: arr(f.patterns).filter(p => typeof p === 'string'), checkClashes: f.checkClashes === true, updatedAt: str(now) });
+  }
+  return out;
+}
+
+/** The first register.json of a new project: empty, carrying the project id and the families to start with. Null without a project id. */
+export function starterRegister(x) {
+  if (!isObj(x) || typeof x.projectId !== 'string' || !x.projectId) return null;
+  return { version: 1, savedAt: str(x.now), projectId: x.projectId, drawings: {}, tags: [], revHistory: {}, deletions: {}, famDeletions: {}, families: arr(x.families) };
+}
+
+/** What "use the symbol library and standards from another project" copies: these files and the files inside these folders. Never backups or the archive. */
+export const COPY_LIBRARY = { files: ['symbol-library.json', 'standard-pack.json'], dirs: ['standards', 'libraries'] };
+
+/** Is this a plain file or folder name, safe to copy by (no path parts)? */
+export function isSafeEntryName(name) {
+  return typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && !/[\\/:]/.test(name);
+}
