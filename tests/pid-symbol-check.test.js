@@ -851,3 +851,33 @@ test('shapeBand: the long run is capped by longRunCap when one is given', () => 
   assert.equal(C.shapeBand(C.prepareSymbols(LIBRARY), { longRunCap: 20 }).longRun, 20);
   assert.ok(C.shapeBand(C.prepareSymbols(LIBRARY)).longRun > 38);
 });
+
+// A legend drawing may keep its outline in open paths that close together (the DIAPHRAGM valve: its bowtie is a one-piece path and a
+// seven-piece one that traces the outline twice, with an arc over them). That closed chain is a loop all the same, so a valve drawn filled in matches it whole.
+const chain = pts => pts.slice(0, -1).flatMap((p, i) => [...p, ...pts[i + 1]]);
+const openPath = segs => ({ segs, width: 0.7, stroked: true, filled: false, grey: 0 });
+const FLAP = { id: 'sx', name: 'FLAP VALVE', legendName: 'FLAP VALVE', group: 'FLAPS', tagId: 'W', sheet: '1', w: 24, h: 15, letters: [], aliases: [], notes: [],
+  flags: { simple: false, stretch: false, manual: false, unmatched: false },
+  paths: [openPath(chain([[0, 15], [0, 3]])), openPath(chain([[0, 3], [24, 15], [24, 3], [0, 15], [0, 3], [24, 15], [24, 3], [0, 15]])), openPath(chain([[24, 3], [18, 1], [12, 0], [6, 1], [0, 3]]))] };
+const FLAP_LIB = { ...LIBRARY, symbols: [FLAP] };
+// The valve as a drawing shows it closed: the bowtie one closed path, filled solid, and the arc.
+const flapDrawn = (x, y) => {
+  const at = pts => pts.map(([px, py]) => [px + x, py + y]);
+  return [{ segs: chain(at([[0, 3], [24, 15], [24, 3], [0, 15], [0, 3]])), width: 0.7, stroked: true, filled: true, grey: 0 }, openPath(chain(at([[24, 3], [18, 1], [12, 0], [6, 1], [0, 3]])))];
+};
+test('prepareSymbols: outline drawn in two open paths that close together is a loop', () => {
+  const p = C.prepareSymbols(FLAP_LIB)[0];
+  assert.equal(p.checkable, true);
+  assert.equal(p.loops.length, 1);
+  // The arc alone is open and no loop; nothing changes for a symbol whose paths do not close on each other.
+  assert.equal(C.prepareSymbols({ ...LIBRARY, symbols: [{ ...FLAP, paths: [FLAP.paths[2], FLAP.paths[1]] }] })[0].loops.length, 0);
+  assert.equal(C.prepareSymbols(LIBRARY).find(q => q.symbol.name === 'WIDGET').loops.length, 2);
+});
+test('scorePlacement: a valve whose outline is stored in two open paths still matches when drawn filled in', () => {
+  const p = C.prepareSymbols(FLAP_LIB)[0], drawn = flapDrawn(100, 100), at = [112, 108];
+  const best = opts => { const win = C.drawingWindow(drawn, at, opts); return C.proposePlacements(p, C.drawingSegments(drawn), at, opts).map(pl => C.scorePlacement(p, pl, win, opts)).filter(Boolean).sort((a, b) => b.score - a.score)[0] || null; };
+  const withTwin = best({});
+  assert.ok(withTwin && withTwin.score >= 0.9 && withTwin.filled === true, JSON.stringify(withTwin));
+  const without = best({ twin: false });
+  assert.ok(!without || without.score < 0.9, JSON.stringify(without));
+});
