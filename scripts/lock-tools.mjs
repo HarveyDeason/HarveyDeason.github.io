@@ -8,6 +8,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 import { deriveKey, encryptText, makeManifest } from './vault-lib.mjs';
@@ -61,6 +62,30 @@ export function missingMarkers(filename, text, rules) {
   } catch {
     return [];
   }
+}
+
+/**
+ * Syntax errors in a page's own inline scripts, as messages. A syntax error stops the whole script, so every button on the page stops working,
+ * and the lock would otherwise encrypt and ship it. Only plain inline scripts are compiled (not ones with a src, modules or data blocks), and
+ * nothing is run. Never throws: unusable text counts as nothing found.
+ */
+export function scriptSyntaxErrors(text) {
+  const out = [];
+  try {
+    const body = typeof text === 'string' ? text : '';
+    const re = /<script([^>]*)>([\s\S]*?)<\/script>/gi;
+    let m, n = 0;
+    while ((m = re.exec(body))) {
+      n++;
+      const attrs = m[1] || '';
+      if (/\bsrc\s*=/i.test(attrs)) continue;
+      const type = (attrs.match(/\btype\s*=\s*["']?([^"'\s>]+)/i) || [])[1];
+      if (type && !/^(text|application)\/(javascript|ecmascript)$/i.test(type)) continue;
+      try { new vm.Script(m[2], { filename: 'inline-script-' + n }); }
+      catch (e) { out.push('script ' + n + ': ' + (e && e.name ? e.name : 'Error') + ': ' + (e && e.message ? e.message : String(e))); }
+    }
+  } catch { /* nothing found */ }
+  return out;
 }
 
 /** Slug = source filename without its extension, e.g. "hydrosizer.html" -> "hydrosizer". */
@@ -243,8 +268,10 @@ async function main() {
   const rules = JSON.parse(await fs.readFile(MUST_HAVE_PATH, 'utf8'));
   const lost = [];
   for (const filename of filenames) {
-    const gone = missingMarkers(filename, await fs.readFile(path.join(SRC_DIR, filename), 'utf8'), rules);
+    const pageText = await fs.readFile(path.join(SRC_DIR, filename), 'utf8');
+    const gone = missingMarkers(filename, pageText, rules);
     if (gone.length) lost.push(`${filename} has lost: ${gone.join('; ')}`);
+    for (const e of scriptSyntaxErrors(pageText)) lost.push(`${filename} has a script that does not compile (${e}); it would break every button on the page.`);
   }
   if (lost.length) {
     throw new Error(['refusing to lock a page that is missing fixes already shipped (it is probably a stale copy of tools-src/).', ...lost.map((l) => '  ' + l), 'Nothing was written.'].join('\n'));
