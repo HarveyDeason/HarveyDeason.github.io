@@ -59,6 +59,7 @@
     "persistSheetCheck",
     "loadSavedSheetCheck",
     "toggleMarks",
+    "showCachedSymbolCheck(drawingName, revOpened, data)",
     "window.PidSheetCheckStore = m",
     "window.PidProjects = m",
     "checkedFamilyIds",
