@@ -363,3 +363,104 @@ export function boxRects(result, scale) {
   if (isBox(result.skipped)) out.push({ kind: 'skipped', ...rect(result.skipped), title: SKIPPED_NOTE });
   return out;
 }
+
+// ── What a click on a box shows ──────────────────────────────────────────────
+// The mark's own check in plain text (the page escapes it), and the legend symbol as a small drawing. Nothing here is trusted: names come from
+// the sheet and from a library in a shared folder.
+const TONE = { standard: 'ok', 'not-standard': 'warn', 'not-identified': 'bad', 'not-judged': 'grey' };
+const TAG_TONE = { ok: 'ok', 'off-size': 'warn', look: 'warn', exception: 'warn', 'wrong-family': 'bad', 'not-checked': 'grey' };
+const sentenceCase = t => (t ? t.charAt(0).toUpperCase() + t.slice(1) : '');
+const barOf = (label, v) => (isNum(v) ? { label, value: Math.max(0, Math.min(1, v)) } : null);
+const canon = n => str(n).replace(/\s+/g, ' ').trim().toUpperCase();
+
+/**
+ * The detail for one box: { tone: 'ok'|'warn'|'bad'|'grey', badge, name, bars: [{ label, value 0-1 }], rows: [[label, text]], why, legend (the legend symbol
+ * to draw, or ''), legendLabel, box } or null. ref says which box: { sh } a judged shape, { i } a tag's verdict, { s } a standard symbol with no tag.
+ * Never throws.
+ */
+export function markDetail(result, ref) {
+  try {
+    if (!result || typeof result !== 'object' || !ref || typeof ref !== 'object') return null;
+    if (Number.isInteger(ref.sh) && ref.sh >= 0) {
+      const list = shapesOf(result), s = list && list[ref.sh];
+      if (!s) return null;
+      const v = verdictOf(s), c = s.closest && typeof s.closest === 'object' ? s.closest : null, r = s.reason && typeof s.reason === 'object' ? s.reason : null;
+      if (!TONE[v]) return null;
+      const parts = partsName(s.parts), cname = c && str(c.name) ? str(c.name) : '';
+      const body = asArr(s.parts).find(p => p && typeof p === 'object' && p.role !== 'attachment' && str(p.name));
+      const rows = [];
+      if (parts) rows.push(['Parts', parts]);
+      if (s.operator && str(s.operator.name)) rows.push(['Operator', str(s.operator.name)]);
+      if (v !== 'standard' && cname && isNum(c.score)) rows.push(['Closest', cname + ' ' + pct(c.score)]);
+      const base = { tone: TONE[v], bars: [barOf('Match', c && c.score), barOf('Explained', s.explained)].filter(Boolean), rows, box: s.box.slice() };
+      if (v === 'standard') {
+        return { ...base, badge: 'Standard', name: shapeName(result, s), why: 'Every line of this mark is explained by the standard symbol' + (parts ? ': ' + parts : '') + '.',
+          legend: body ? str(body.name) : cname, legendLabel: 'Legend symbol' };
+      }
+      if (v === 'not-standard') {
+        return { ...base, badge: 'Not to standard', name: (r && str(r.name)) || cname || shapeName(result, s), why: sentenceCase(amberText(s)) + '.',
+          legend: (r && str(r.name)) || cname, legendLabel: 'Closest legend symbol' };
+      }
+      if (v === 'not-identified') {
+        return { ...base, badge: 'Not identified', name: 'No standard symbol fits', why: sentenceCase(shapeWhy(s) || 'no standard symbol fits') + '. Check by eye.', legend: cname, legendLabel: 'Closest legend symbol' };
+      }
+      return { ...base, badge: 'Not judged', name: 'Not judged', why: 'Not judged: the check reached its time limit.', legend: '', legendLabel: '' };
+    }
+    if (Number.isInteger(ref.i) && ref.i >= 0 && usable(result)) {
+      const v = result.verdicts[ref.i];
+      if (!v || typeof v !== 'object') return null;
+      const kind = kindOf(v), c = v.closest && typeof v.closest === 'object' ? v.closest : null;
+      const box = isBox(v.box) ? v.box : isBox(v.tagBox) ? v.tagBox : null;
+      const rows = [];
+      if (str(v.tag)) rows.push(['Tag', str(v.tag)]);
+      if (str(v.fc)) rows.push(['Function code', str(v.fc)]);
+      if (kind === 'wrong-family' && str(v.tagId)) rows.push(['Tag identifier', str(v.tagId)]);
+      if (isNum(v.sizePct)) rows.push(['Size', count(v.sizePct) + '% of legend size']);
+      if (v.filled === true) rows.push(['Drawn', 'Filled in (normally closed)']);
+      const matched = str(v.symbol), near = c && str(c.symbol) ? str(c.symbol) : '';
+      return { tone: TAG_TONE[kind], badge: VERDICT_LABELS[kind], name: matched || near || str(v.tag) || 'Tag', bars: [barOf('Match', isNum(v.score) ? v.score : c && c.score)].filter(Boolean), rows,
+        why: sentence(v, kind), legend: matched || near, legendLabel: matched && (kind === 'ok' || kind === 'off-size' || kind === 'wrong-family') ? 'Legend symbol' : 'Closest legend symbol', box: box ? box.slice() : null };
+    }
+    if (Number.isInteger(ref.s) && ref.s >= 0) {
+      const list = symbolsOf(result), s = list && list[ref.s];
+      if (!isSymbol(s)) return null;
+      return { tone: 'ok', badge: 'Standard symbol', name: str(s.name), bars: [], rows: [], box: isBox(s.box) ? s.box.slice() : null, legend: str(s.name), legendLabel: 'Legend symbol',
+        why: 'A standard symbol was found here, with no tag beside it.' + (s.plain === true ? ' Plain shape: check by eye.' : '') };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+const SVG_MAX_SEGS = 1500;
+const r2 = x => Math.round(x * 100) / 100;
+/** The legend symbol called `name` as an inline drawing that takes its colour from the text around it; '' when it is not in the library or has nothing to draw. Never throws. */
+export function legendSvg(library, name) {
+  try {
+    const want = canon(name);
+    if (!want || !library || typeof library !== 'object') return '';
+    const sym = asArr(library.symbols).find(q => q && typeof q === 'object' && canon(q.name) === want);
+    if (!sym) return '';
+    const parts = [];
+    let n = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of asArr(sym.paths)) {
+      if (!p || typeof p !== 'object' || !Array.isArray(p.segs)) continue;
+      let d = '';
+      for (let i = 0; i + 3 < p.segs.length; i += 4) {
+        const a = p.segs[i], b = p.segs[i + 1], c = p.segs[i + 2], e = p.segs[i + 3];
+        if (![a, b, c, e].every(isNum)) continue;
+        if (++n > SVG_MAX_SEGS) break;
+        d += 'M' + r2(a) + ' ' + r2(b) + 'L' + r2(c) + ' ' + r2(e);
+        x0 = Math.min(x0, a, c); x1 = Math.max(x1, a, c); y0 = Math.min(y0, b, e); y1 = Math.max(y1, b, e);
+      }
+      if (d) parts.push('<path d="' + d + '" fill="' + (p.filled === true ? 'currentColor' : 'none') + '" vector-effect="non-scaling-stroke"/>');
+    }
+    if (!parts.length || !Number.isFinite(x0)) return '';
+    const pad = 2, w = Math.max(x1 - x0, 1), h = Math.max(y1 - y0, 1);
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + r2(x0 - pad) + ' ' + r2(y0 - pad) + ' ' + r2(w + 2 * pad) + ' ' + r2(h + 2 * pad)
+      + '" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + parts.join('') + '</svg>';
+  } catch {
+    return '';
+  }
+}
