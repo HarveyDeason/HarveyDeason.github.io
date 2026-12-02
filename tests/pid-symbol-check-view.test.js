@@ -480,3 +480,74 @@ function describe_whole_box() {
     assert.deepEqual(rects.map(r => r.kind).sort(), ['not-identified', 'ok']);
   });
 }
+
+// ── What a click on a box shows: the mark's own check, in plain text (the page escapes it), and the legend symbol as a picture ──
+const shape = o => ({ id: 0, box: [10, 10, 50, 40], standard: true, verdict: 'standard', reason: null, why: null, explained: 1, share: null, symbols: [0], operator: null,
+  closest: { name: 'BALL', tagId: 'V', score: 0.99, explained: 0.99 }, parts: [{ name: 'BALL', role: 'body' }], ...o });
+const MARKS = { ok: true, verdicts: [{ tag: '21-V-1', fc: 'V', verdict: 'ok', symbol: 'BALL', box: [10, 10, 50, 40], tagBox: [10, 42, 40, 50] },
+    { tag: '21-V-2', fc: 'V', verdict: 'wrong-family', symbol: 'GADGET', tagId: 'G', box: [60, 10, 90, 40] },
+    { tag: '21-V-3', fc: 'V', verdict: 'look', tagBox: [100, 10, 130, 20], closest: { symbol: 'BALL', score: 0.62 } }],
+  symbols: [{ name: 'BALL', tag: '', box: [10, 10, 50, 40], standard: true }],
+  shapes: [shape({}),
+    shape({ standard: false, verdict: 'not-standard', reason: { kind: 'differs', name: 'CAPPED END/THREADED PLUG', pct: 67 }, why: null, explained: 0.28, parts: [], closest: { name: 'CAPPED END/THREADED PLUG', tagId: '', score: 0.67, explained: 0.28 } }),
+    shape({ standard: false, verdict: 'not-standard', reason: { kind: 'extra', name: 'BALL' }, why: 'left-over', explained: 0.9, operator: { name: 'DIRECTION FLOW ARROW', score: 1 }, parts: [{ name: 'BALL', role: 'body' }, { name: 'DIRECTION FLOW ARROW', role: 'attachment' }] }),
+    shape({ standard: false, verdict: 'not-identified', why: 'no-fit', explained: 0, parts: [], closest: { name: 'LOCKED', tagId: '', score: 0.48, explained: 0.12 } }),
+    shape({ standard: null, verdict: 'not-judged', why: 'time', explained: 0, parts: [], closest: null })] };
+
+test('markDetail: a standard mark names its symbol, says every line is explained, and gives the legend symbol to draw', () => {
+  const d = V.markDetail(MARKS, { sh: 0 });
+  assert.equal(d.tone, 'ok'); assert.equal(d.badge, 'Standard'); assert.equal(d.name, 'BALL');
+  assert.equal(d.legend, 'BALL'); assert.equal(d.legendLabel, 'Legend symbol');
+  assert.deepEqual(d.bars.map(b => [b.label, Math.round(b.value * 100)]), [['Match', 99], ['Explained', 100]]);
+  assert.match(d.why, /explained/i);
+  assert.deepEqual(d.box, [10, 10, 50, 40]);
+});
+test('markDetail: a mark drawn differently names the symbol it departs from, in words', () => {
+  const d = V.markDetail(MARKS, { sh: 1 });
+  assert.equal(d.tone, 'warn'); assert.equal(d.badge, 'Not to standard'); assert.equal(d.name, 'CAPPED END/THREADED PLUG');
+  assert.equal(d.why, 'Drawn differently from CAPPED END/THREADED PLUG (67% alike).');
+  assert.equal(d.legend, 'CAPPED END/THREADED PLUG'); assert.equal(d.legendLabel, 'Closest legend symbol');
+});
+test('markDetail: extra linework on a symbol with an operator lists its parts', () => {
+  const d = V.markDetail(MARKS, { sh: 2 });
+  assert.equal(d.why, 'BALL with extra linework.');
+  assert.deepEqual(d.rows.find(r => r[0] === 'Parts'), ['Parts', 'BALL + DIRECTION FLOW ARROW']);
+  assert.deepEqual(d.rows.find(r => r[0] === 'Operator'), ['Operator', 'DIRECTION FLOW ARROW']);
+});
+test('markDetail: a mark nothing fits is red, shows the closest symbol for reference, and says to check by eye', () => {
+  const d = V.markDetail(MARKS, { sh: 3 });
+  assert.equal(d.tone, 'bad'); assert.equal(d.badge, 'Not identified'); assert.equal(d.name, 'No standard symbol fits');
+  assert.equal(d.legend, 'LOCKED'); assert.equal(d.legendLabel, 'Closest legend symbol');
+  assert.match(d.why, /check by eye/i);
+  assert.equal(Math.round(d.bars.find(b => b.label === 'Match').value * 100), 48);
+});
+test('markDetail: a mark the time limit stopped is grey and says so', () => {
+  const d = V.markDetail(MARKS, { sh: 4 });
+  assert.equal(d.tone, 'grey'); assert.match(d.badge, /not judged/i); assert.match(d.why, /time limit/i); assert.equal(d.legend, '');
+});
+test('markDetail: a tag verdict says what was recognised beside the tag, or what was not', () => {
+  const ok = V.markDetail(MARKS, { i: 0 }), wrong = V.markDetail(MARKS, { i: 1 }), look = V.markDetail(MARKS, { i: 2 });
+  assert.deepEqual([ok.tone, ok.badge, ok.name, ok.legend], ['ok', 'OK', 'BALL', 'BALL']);
+  assert.deepEqual(ok.rows.find(r => r[0] === 'Tag'), ['Tag', '21-V-1']);
+  assert.deepEqual([wrong.tone, wrong.badge], ['bad', 'Wrong family']); assert.match(wrong.why, /GADGET/);
+  assert.deepEqual([look.tone, look.legend, look.legendLabel], ['warn', 'BALL', 'Closest legend symbol']); assert.match(look.why, /Nothing recognised/);
+  assert.deepEqual(look.box, [100, 10, 130, 20]);   // no symbol box: the tag's
+});
+test('markDetail: a standard symbol with no tag', () => {
+  const d = V.markDetail(MARKS, { s: 0 });
+  assert.deepEqual([d.tone, d.badge, d.name, d.legend], ['ok', 'Standard symbol', 'BALL', 'BALL']); assert.match(d.why, /no tag/i);
+});
+test('markDetail: text from the sheet or the library stays plain text (the page escapes it); rubbish gives null and never throws', () => {
+  const evil = V.markDetail({ ...MARKS, shapes: [shape({ parts: [{ name: HOSTILE, role: 'body' }] })] }, { sh: 0 });
+  assert.ok(evil.name.includes(HOSTILE));
+  for (const bad of [null, undefined, 5, 'x', {}, { ok: true, verdicts: [], shapes: 'x' }]) for (const ref of [null, {}, { sh: 0 }, { i: 9 }, { s: -1 }, { sh: 1.5 }]) assert.doesNotThrow(() => V.markDetail(bad, ref));
+  assert.equal(V.markDetail(MARKS, { sh: 99 }), null); assert.equal(V.markDetail(MARKS, {}), null); assert.equal(V.markDetail(null, { sh: 0 }), null);
+});
+const LEG = { symbols: [{ name: 'DASHPOT', w: 20, h: 10, paths: [{ segs: [0, 0, 20, 0, 20, 0, 20, 10, 20, 10, 0, 10, 0, 10, 0, 0], filled: false }, { segs: [5, 5, 15, 5], filled: false }] }, { name: HOSTILE, w: 4, h: 4, paths: [] }] };
+test('legendSvg: the legend symbol as a small drawing that takes its colour from the text; empty when it cannot be drawn', () => {
+  const svg = V.legendSvg(LEG, 'dashpot');
+  assert.ok(svg.startsWith('<svg') && svg.includes('<path') && svg.includes('currentColor') && svg.includes('viewBox'), svg);
+  assert.equal(V.legendSvg(LEG, 'NOT THERE'), ''); assert.equal(V.legendSvg(LEG, HOSTILE), '');   // no paths: nothing to draw
+  for (const bad of [null, undefined, 5, {}, { symbols: 'x' }, { symbols: [null, { name: 'DASHPOT', paths: [{ segs: ['x', NaN] }] }] }]) assert.equal(V.legendSvg(bad, 'DASHPOT'), '');
+  assert.ok(!V.legendSvg({ symbols: [{ name: 'A"><script>', w: 4, h: 4, paths: [{ segs: [0, 0, 4, 4] }] }] }, 'A"><script>').includes('<script'));
+});
