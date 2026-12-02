@@ -985,3 +985,30 @@ test('a tank-group structure drawn two and a half times longer than the legend d
   assert.equal(sh[0].verdict, 'standard', JSON.stringify(sh[0]));
   assert.deepEqual(sh[0].parts.map(p => p.name), ['TANKLIKE']);
 });
+
+// A structure drawn to suit is resized the way a designer resizes it: its details keep their size and hold to the nearest of its two ends and
+// its middle (a manhole's walls stay as thick, its neck on top as wide and centred), and only the space between them changes.
+const poly = pts => tick(pts.flatMap((p, i) => [...p, ...pts[(i + 1) % pts.length]]));
+const CHAMBER = { id: 'sc', name: 'CHAMBER', legendName: 'CHAMBER', group: 'TANKS AND STORAGE', tagId: 'T', sheet: '1', w: 80, h: 68, letters: [], aliases: [], notes: [],
+  flags: { simple: false, stretch: false, manual: false, unmatched: false },
+  // The outer wall with a neck on top (20 wide, 8 high, centred), and the inner wall 6 inside it.
+  paths: [poly([[0, 8], [30, 8], [30, 0], [50, 0], [50, 8], [80, 8], [80, 68], [0, 68]]), poly([[6, 14], [74, 14], [74, 62], [6, 62]])] };
+const CHAMBER_LIB = { ...SHAPE_LIBRARY, symbols: [...SHAPE_LIBRARY.symbols, CHAMBER] };
+const at100 = pts => pts.map(([x, y]) => [x + 100, y + 100]);
+test('a structure resized with its details kept at their size (walls as thick, neck as wide, centred) is standard', () => {
+  // 140 wide and 44 high: the neck is still 20 wide and centred, the walls still 6 thick, the top wall still 8 below the top.
+  const drawn = [poly(at100([[0, 8], [60, 8], [60, 0], [80, 0], [80, 8], [140, 8], [140, 44], [0, 44]])), poly(at100([[6, 14], [134, 14], [134, 38], [6, 38]]))];
+  const sh = judgeSplit([{ paths: drawn }], CHAMBER_LIB, []);
+  assert.equal(sh.length, 1, JSON.stringify(sh));
+  assert.equal(sh[0].verdict, 'standard', JSON.stringify(sh[0]));
+  assert.deepEqual(sh[0].parts.map(p => p.name), ['CHAMBER']);
+});
+test('the same structure scaled evenly still fits, as before', () => {
+  const k = 1.5, drawn = [poly(at100([[0, 8 * k], [30 * k, 8 * k], [30 * k, 0], [50 * k, 0], [50 * k, 8 * k], [80 * k, 8 * k], [80 * k, 68 * k], [0, 68 * k]])), poly(at100([[6 * k, 14 * k], [74 * k, 14 * k], [74 * k, 62 * k], [6 * k, 62 * k]]))];
+  const sh = judgeSplit([{ paths: drawn }], CHAMBER_LIB, []);
+  assert.equal(sh.length, 1); assert.equal(sh[0].verdict, 'standard', JSON.stringify(sh[0]));
+});
+test('a rectangle that is not the structure is still not identified (the flexible fit does not make everything a chamber)', () => {
+  const sh = judgeSplit([{ paths: [poly(at100([[0, 0], [140, 0], [140, 44], [0, 44]])), tick([100, 120, 240, 120])] }], CHAMBER_LIB, []);
+  assert.notEqual(sh[0].verdict, 'standard', JSON.stringify(sh[0]));
+});
