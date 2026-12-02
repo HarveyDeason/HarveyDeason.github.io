@@ -881,3 +881,30 @@ test('scorePlacement: a valve whose outline is stored in two open paths still ma
   const without = best({ twin: false });
   assert.ok(!without || without.score < 0.9, JSON.stringify(without));
 });
+
+// A legend outline whose paths stop just short of closing (the PLUG valve: each half of the bowtie is open at its tip, where the diamond
+// sits) is a loop all the same, so the valve drawn closed (halves solid, diamond hollow) matches it.
+const PLUGGY = { id: 'sp', name: 'PLUGGY', legendName: 'PLUGGY', group: 'PLUGS', tagId: 'W', sheet: '1', w: 28, h: 14, letters: [], aliases: [], notes: [],
+  flags: { simple: false, stretch: false, manual: false, unmatched: false },
+  paths: [openPath(chain([[11.8, 8.3], [0, 14], [0, 0], [11.8, 5.9]])), openPath(chain([[16.5, 8.3], [28, 14], [28, 0], [16.5, 5.9]])),
+    openPath(chain([[10.6, 7.1], [14, 3.6], [17.6, 7.1], [14, 10.7], [10.6, 7.1]]))] };
+const PLUGGY_LIB = { ...LIBRARY, symbols: [PLUGGY] };
+const pluggyDrawn = (x, y) => {
+  const at = pts => pts.map(([px, py]) => [px + x, py + y]), half = pts => ({ segs: chain(at([...pts, pts[0]])), width: 0.7, stroked: true, filled: true, grey: 0 });
+  return [half([[11.8, 8.3], [0, 14], [0, 0], [11.8, 5.9]]), half([[16.5, 8.3], [28, 14], [28, 0], [16.5, 5.9]]), openPath(chain(at([[10.6, 7.1], [14, 3.6], [17.6, 7.1], [14, 10.7], [10.6, 7.1]])))];
+};
+test('prepareSymbols: a path that stops just short of closing is a loop; a long open path is not', () => {
+  const p = C.prepareSymbols(PLUGGY_LIB)[0];
+  assert.equal(p.checkable, true);
+  assert.equal(p.loops.length, 3);   // both halves, and the diamond
+  const arc = { ...PLUGGY, paths: [openPath(chain([[0, 0], [6, 0], [12, 4], [12, 12], [2, 14], [0, 14.5], [-8, 14.5]]))] };
+  assert.equal(C.prepareSymbols({ ...LIBRARY, symbols: [arc] })[0].loops.length, 0);
+});
+test('scorePlacement: a valve drawn closed, whose legend halves stop short of closing, still matches through its filled halves', () => {
+  const p = C.prepareSymbols(PLUGGY_LIB)[0], drawn = pluggyDrawn(100, 100), at = [114, 107];
+  const best = opts => { const win = C.drawingWindow(drawn, at, opts); return C.proposePlacements(p, C.drawingSegments(drawn), at, opts).map(pl => C.scorePlacement(p, pl, win, opts)).filter(Boolean).sort((a, b) => b.score - a.score)[0] || null; };
+  const withTwin = best({});
+  assert.ok(withTwin && withTwin.score >= 0.9 && withTwin.filled === true, JSON.stringify(withTwin));
+  const without = best({ twin: false });
+  assert.ok(!without || without.score < 0.9, JSON.stringify(without));
+});

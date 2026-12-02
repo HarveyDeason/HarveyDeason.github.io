@@ -38,6 +38,9 @@ export const CHECK_DEFAULTS = Object.freeze({
   shareInk: 0.5,                      // two hits sharing this much ink are one physical symbol
   sweepStep: 80,                      // points between the sweep's centres: every point is within 57 pt of one
   plainBack: 0.96,                    // a plain symbol found by the sweep must explain this much of the ink in its box
+  // Legend groups drawn to suit (owner, 2026-12-02: "anything within tanks and storage is okay to be resized"): every symbol in one is box-fitted
+  // to the shape at whatever size and proportions it is drawn (a manhole, a silo, a gas holder), never swept at its legend size.
+  suitGroups: Object.freeze(['TANKS AND STORAGE']),
   shapeExplained: 0.97,               // a shape is standard when its symbols explain this share of its ink
   // Legend symbols a body may carry besides the owner's operators (owner, 2026-11-18): placed only beside a found part,
   // never alone, never size-judged. A symbol found alone by the sweep stays a body.
@@ -77,6 +80,7 @@ function settingsOf(options) {
   if (Array.isArray(o.attachments)) out.attachments = o.attachments.filter(n => typeof n === 'string');
   if (Array.isArray(o.variants)) out.variants = o.variants.filter(n => typeof n === 'string');
   if (Array.isArray(o.drives)) out.drives = o.drives.filter(n => typeof n === 'string');
+  if (Array.isArray(o.suitGroups)) out.suitGroups = o.suitGroups.filter(n => typeof n === 'string');
   out.twin = o.twin !== false;
   return out;
 }
@@ -341,6 +345,10 @@ const MAX_SYMBOL_COORD = 1e4;   // points; an A0 sheet is under 3,400
 const MAX_SYMBOL_SEGS = 4000;   // the largest symbol on a real legend has a few hundred
 const tagCodes = tagId => str(tagId).toUpperCase().split(/[\s,/;]+/).filter(Boolean);
 
+const groupKey = g => (typeof g === 'string' ? g.replace(/\s+/g, ' ').trim().toUpperCase() : '');
+const inSuitGroup = (cfg, group) => !!groupKey(group) && asArr(cfg && cfg.suitGroups).some(g => groupKey(g) === groupKey(group));
+const NEAR_CLOSED_GAP = 3;       // points: a path whose ends are this close (and within NEAR_CLOSED_SHARE of its size) counts as closed, for the fill
+const NEAR_CLOSED_SHARE = 0.3;
 function prepareOne(symbol, cfg) {
   const out = { symbol, checkable: false, why: '', segs: [], keys: [], loops: [], points: [], plain: false };
   const s = asObj(symbol), flags = asObj(s.flags);
@@ -382,6 +390,7 @@ function prepareOne(symbol, cfg) {
     const openOnes = asArr(s.paths).filter(q => q && typeof q === 'object' && Array.isArray(q.segs) && q.filled !== true && q.segs.length >= 4 && q.segs.length % 4 === 0 && q.segs.every(isNum) && !out.loops.includes(q));
     const first = q => [q.segs[0], q.segs[1]], last = q => [q.segs[q.segs.length - 2], q.segs[q.segs.length - 1]];
     const same = (a, b) => Math.abs(a[0] - b[0]) < 0.05 && Math.abs(a[1] - b[1]) < 0.05;
+    const joined = new Set();
     for (const P of openOnes) {
       if (P.segs.length < 12 || same(first(P), last(P))) continue;
       const Q = openOnes.find(q => q !== P && q.segs.length < P.segs.length && same(last(P), first(q)) && same(last(q), first(P)));
@@ -394,7 +403,18 @@ function prepareOne(symbol, cfg) {
           if (!seen.has(k)) { seen.add(k); edges.push(all[i], all[i + 1], all[i + 2], all[i + 3]); }
         }
         out.loops.push({ ...P, segs: edges, synthetic: true });
+        joined.add(P); joined.add(Q);
       }
+    }
+    // A path that stops just short of closing (the PLUG valve: each half of its bowtie is open at the tip, where the diamond sits) is a loop
+    // too, closed with the missing edge: a valve drawn closed, its halves solid, matches it. Only a small gap: a long open path is no loop.
+    for (const P of openOnes) {
+      if (joined.has(P) || P.segs.length < 12) continue;
+      const a = first(P), b = last(P), gap = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (!(gap > 0.05)) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i + 1 < P.segs.length; i += 2) { x0 = Math.min(x0, P.segs[i]); x1 = Math.max(x1, P.segs[i]); y0 = Math.min(y0, P.segs[i + 1]); y1 = Math.max(y1, P.segs[i + 1]); }
+      if (gap <= Math.min(NEAR_CLOSED_GAP, NEAR_CLOSED_SHARE * Math.max(x1 - x0, y1 - y0))) out.loops.push({ ...P, segs: P.segs.concat([b[0], b[1], a[0], a[1]]), synthetic: true });
     }
   }
   out.keys = out.segs.slice().sort((a, b) => b[4] - a[4]).slice(0, cfg.keyLines).filter(k => k[4] >= cfg.minKeyLine);
@@ -410,7 +430,7 @@ function prepareOne(symbol, cfg) {
   else if (!out.segs.length) out.why = 'no-linework';
   else if (flags.stretch === true) out.why = 'stretch';
   else if (!out.bubble && (flags.simple === true || out.segs.length < cfg.simpleSegs || total < cfg.simpleLength || !out.keys.length)) out.why = 'simple';
-  else if (wild || Math.max(out.w, out.h) > cfg.maxSize || Math.min(out.w, out.h) < cfg.minSize) out.why = 'size';
+  else if (wild || Math.max(out.w, out.h) > cfg.maxSize || Math.min(out.w, out.h) < cfg.minSize || inSuitGroup(cfg, s.group)) out.why = 'size';
   out.checkable = !out.why;
   // A legend structure (a tank, a chamber) bigger than any swept symbol is drawn to suit (owner, 2026-11-22: "much like
   // the tanks they might be resized"): never swept, but box-fitted to a shape at whatever size it is drawn there.
@@ -1632,7 +1652,8 @@ const SHORT_SCORE = 0.8;      // a candidate scoring this, with a line under LIN
 const LOOSE_TRY = 40;         // placements scored in the loose search for a shape nothing explains
 
 const STRETCH_MAX = 1.5;      // a symbol may be fitted to a shape this much more one way than the other
-const TO_SUIT_MIN = 0.25;     // a structure drawn to suit (prepared.toSuit) is box-fitted down to this share of its legend size
+const TO_SUIT_MIN = 0.15;     // a structure drawn to suit (prepared.toSuit) is box-fitted down to this share of its legend size
+const TO_SUIT_STRETCH = 4;    // and may be stretched this much more one way than the other
 const TO_SUIT_FRAME = 0.5;    // its walls frame it when they cover this share of its legend box each way
 const TO_SUIT_SIDE = 60;      // points (at the sheet's symbol size): a shape a structure is fitted to is at least this long
 
@@ -1644,7 +1665,7 @@ function quickFit(prepared, o, box, near, cfg, whole = false) {
   const frame = whole ? null : fitFrame(p), fr = frame || [0, 0, p.w, p.h], pw = fr[2] - fr[0], ph = fr[3] - fr[1];
   const turned = o % 2 === 1, bw = box[2] - box[0], bh = box[3] - box[1];
   const sx = (turned ? bh : bw) / pw, sy = (turned ? bw : bh) / ph;
-  if (!(sx > 0 && sy > 0) || Math.max(sx, sy) / Math.min(sx, sy) > STRETCH_MAX || !scaleOk(p, sx, sy, cfg)) return false;
+  if (!(sx > 0 && sy > 0) || Math.max(sx, sy) / Math.min(sx, sy) > (p.toSuit === true ? TO_SUIT_STRETCH : STRETCH_MAX) || !scaleOk(p, sx, sy, cfg)) return false;
   // A structure drawn to suit: its points within its walls, shifted to them (worked out once).
   const pts = frame ? framedPoints(p, frame) : asArr(p.points);
   if (!pts.length) return false;
@@ -1702,7 +1723,7 @@ function boxFit(prepared, o, box, band, whole = false) {
   const sx = (turned ? bh : bw) / pw, sy = (turned ? bw : bh) / ph;
   // The size band is the judge's band at the sheet's own scale (a sheet printed at 43% fits at 43%).
   const cfg = settings(), b = band && isNum(band.minScale) && isNum(band.maxScale) ? band : cfg;
-  if (!(sx > 0 && sy > 0) || Math.max(sx, sy) / Math.min(sx, sy) > STRETCH_MAX || !scaleOk(p, sx, sy, b)) return null;
+  if (!(sx > 0 && sy > 0) || Math.max(sx, sy) / Math.min(sx, sy) > (p.toSuit === true ? TO_SUIT_STRETCH : STRETCH_MAX) || !scaleOk(p, sx, sy, b)) return null;
   const scaled = { ...sym, w: pw * sx, h: ph * sy, flags: { ...asObj(sym.flags), simple: false, stretch: false, manual: false },
     paths: asArr(sym.paths).filter(q => fr[0] === 0 && fr[1] === 0 && fr[2] === p.w && fr[3] === p.h || within(q))
       .map(q => ({ ...q, segs: asArr(q.segs).map((v, i) => (i % 2 === 0 ? (v - fr[0]) * sx : (v - fr[1]) * sy)) })) };

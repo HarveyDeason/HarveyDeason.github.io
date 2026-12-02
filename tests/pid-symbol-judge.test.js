@@ -965,3 +965,23 @@ test('stray ink lying against a symbol (inside its box) is not split off: the sh
   const sh = judgeSplit([{ paths: [...widgetAt(100, 100), ...widgetAt(160, 100), tick([124, 106, 160, 106]), tick([104, 100, 110, 94])] }], SHAPE_LIBRARY, [['WIDGET', { o: 0, k: 1, tx: 100, ty: 100 }], ['WIDGET', { o: 0, k: 1, tx: 160, ty: 100 }]]);
   assert.equal(sh.length, 1, JSON.stringify(sh.map(s => [s.verdict, s.box])));
 });
+
+// Everything in the legend's TANKS AND STORAGE group is drawn to suit (a manhole, a silo, a gas holder): any size, and stretched further
+// one way than the rest of the legend allows.
+const TANKLIKE = { id: 'st', name: 'TANKLIKE', legendName: 'TANKLIKE', group: 'TANKS AND STORAGE', tagId: 'T', sheet: '1', w: 60, h: 40, letters: [], aliases: [], notes: [],
+  flags: { simple: false, stretch: false, manual: false, unmatched: false },
+  paths: [tick([0, 0, 60, 0, 60, 0, 60, 40, 60, 40, 0, 40, 0, 40, 0, 0]), tick([30, 0, 30, 40])] };
+const TANK_LIB = { ...SHAPE_LIBRARY, symbols: [...SHAPE_LIBRARY.symbols, TANKLIKE] };
+test('a symbol in the TANKS AND STORAGE group is drawn to suit, however small; the same symbol in another group is swept at its size', () => {
+  const inGroup = C.prepareSymbols(TANK_LIB).find(p => p.symbol.name === 'TANKLIKE');
+  assert.equal(inGroup.toSuit, true); assert.equal(inGroup.why, 'size'); assert.equal(inGroup.checkable, false);
+  const other = C.prepareSymbols({ ...SHAPE_LIBRARY, symbols: [...SHAPE_LIBRARY.symbols, { ...TANKLIKE, group: 'WIDGETS' }] }).find(p => p.symbol.name === 'TANKLIKE');
+  assert.equal(other.toSuit, false); assert.equal(other.checkable, true);
+  assert.equal(C.prepareSymbols(TANK_LIB, { ...C.CHECK_DEFAULTS, suitGroups: [] }).find(p => p.symbol.name === 'TANKLIKE').toSuit, false);   // the setting can be emptied
+});
+test('a tank-group structure drawn two and a half times longer than the legend draws it is standard, whatever its proportions', () => {
+  const sh = judgeSplit([{ paths: [tick([100, 100, 250, 100, 250, 100, 250, 140, 250, 140, 100, 140, 100, 140, 100, 100]), tick([175, 100, 175, 140])], closed: true }], TANK_LIB, []);
+  assert.equal(sh.length, 1, JSON.stringify(sh));
+  assert.equal(sh[0].verdict, 'standard', JSON.stringify(sh[0]));
+  assert.deepEqual(sh[0].parts.map(p => p.name), ['TANKLIKE']);
+});
