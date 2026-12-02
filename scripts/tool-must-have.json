@@ -66,6 +66,8 @@
     "undoAcceptance",
     "changeApprovals",
     "approvedOutcome",
+    "applyApprovalChange",
+    "Not accepted",
     "window.PidProjects = m",
     "checkedFamilyIds",
     "findUnmarkedTags",
