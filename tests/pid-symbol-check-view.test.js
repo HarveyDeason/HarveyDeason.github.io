@@ -30,7 +30,7 @@ test('resultsHtml: the family note, the counts, and a row for every tag in order
   assert.match(V.FAMILY_NOTE, /right family/);
   assert.match(V.FAMILY_NOTE, /cannot tell whether the right member of that family was chosen/);
   for (const part of ['3 OK', '1 OK, off size', '1 Wrong family', '1 Approved exception', '1 Needs a look', '4 Not checked',
-    'Results are shown here and are not saved.']) assert.ok(html.includes(part), part);
+    'Results are kept with the sheet when a project folder is connected.']) assert.ok(html.includes(part), part);
   assert.equal(html.split('data-act="sym-jump"').length - 1, 11);
   assert.ok(rows(html).filter(r => r.includes('data-act="sym-jump"'))[0].includes('Recognised as WIDGET, BARRED (tag identifier W), which does not fit G.'));
   assert.ok(rowFor(html, '21-W-1003').includes('drawn at 120% of legend size'));
@@ -101,7 +101,7 @@ test('resultsHtml: the list folds away to one line, so the drawing can be seen',
   for (const part of ['3 OK', '1 Wrong family', '4 Not checked', 'It checks the family of symbol, not which member of it.']) assert.ok(summary.includes(part), part);
   assert.ok(!summary.includes('data-act'));
   const body = html.slice(html.indexOf('</summary>'));
-  assert.ok(body.includes(V.FAMILY_NOTE) && body.includes('Results are shown here and are not saved.') && body.includes('<ul class="sc-list">'));
+  assert.ok(body.includes(V.FAMILY_NOTE) && body.includes('Results are kept with the sheet when a project folder is connected.') && body.includes('<ul class="sc-list">'));
 });
 
 test('resultsHtml: a check that hit its time limit says so', () => {
@@ -120,7 +120,7 @@ test('verdictSentence, kindOf and ROW_ORDER: the report says exactly what the sc
   assert.equal(V.kindOf({ verdict: 'constructor' }), 'not-checked');
   assert.equal(V.kindOf({ verdict: 'look' }), 'look');
   assert.equal(V.ROW_ORDER[0], 'wrong-family');
-  assert.deepEqual(V.SUMMARY_ORDER, ['ok', 'off-size', 'wrong-family', 'exception', 'look', 'not-checked']);
+  assert.deepEqual(V.SUMMARY_ORDER, ['ok', 'off-size', 'wrong-family', 'exception', 'look', 'not-checked', 'accepted']);
   assert.equal(V.verdictSentence(null), 'Not checked.');
 });
 
@@ -550,4 +550,53 @@ test('legendSvg: the legend symbol as a small drawing that takes its colour from
   assert.equal(V.legendSvg(LEG, 'NOT THERE'), ''); assert.equal(V.legendSvg(LEG, HOSTILE), '');   // no paths: nothing to draw
   for (const bad of [null, undefined, 5, {}, { symbols: 'x' }, { symbols: [null, { name: 'DASHPOT', paths: [{ segs: ['x', NaN] }] }] }]) assert.equal(V.legendSvg(bad, 'DASHPOT'), '');
   assert.ok(!V.legendSvg({ symbols: [{ name: 'A"><script>', w: 4, h: 4, paths: [{ segs: [0, 0, 4, 4] }] }] }, 'A"><script>').includes('<script'));
+});
+
+// ── Accepted marks (assets/js/pid-approvals.js turns a flagged verdict into 'accepted'; the view says so) ──
+const ACC = { id: 'a|drawing|D-1||shape|aaaa0001-3', scope: 'drawing', by: 'Sam', at: '2026-12-02T10:00:00.000Z', reason: 'Contractor cap' };
+const ACCEPTED = { ...MARKS,
+  verdicts: [...MARKS.verdicts.slice(0, 2), { ...MARKS.verdicts[2], verdict: 'accepted', was: 'look', acceptedBy: { ...ACC, scope: 'revision', reason: '' } }],
+  shapes: [MARKS.shapes[0], { ...MARKS.shapes[1], sig: 'aaaa0001-3', verdict: 'accepted', was: 'not-standard', acceptedBy: ACC }, ...MARKS.shapes.slice(2)] };
+
+test('accepted marks: a label, a place in the orders, and a sentence saying who, for what, why and what it was', () => {
+  assert.equal(V.VERDICT_LABELS.accepted, 'Accepted');
+  assert.ok(V.SUMMARY_ORDER.includes('accepted') && V.ROW_ORDER.includes('accepted') && V.VERDICTS.includes('accepted'));
+  assert.ok(V.ROW_ORDER.indexOf('accepted') > V.ROW_ORDER.indexOf('not-checked') && V.ROW_ORDER.indexOf('accepted') < V.ROW_ORDER.indexOf('ok'));   // after the unresolved, before the fine
+  assert.equal(V.acceptedSentence(ACCEPTED.shapes[1]), 'Accepted by Sam for this drawing (Contractor cap). It was not to standard.');
+  assert.equal(V.acceptedSentence(ACCEPTED.verdicts[2]), 'Accepted by Sam for this revision. It was needing a look.');
+  assert.equal(V.acceptedSentence({ verdict: 'accepted' }), 'Accepted.');
+  for (const bad of [null, undefined, 5, 'x', {}]) assert.doesNotThrow(() => V.acceptedSentence(bad));
+});
+
+test('accepted marks: counted on the screen, listed, boxed in their own colour, and the tag row says it is accepted', () => {
+  const html = V.resultsHtml(ACCEPTED);
+  assert.ok(html.includes('1 accepted'), 'the mark line counts accepted shapes');
+  assert.ok(html.includes('Accepted by Sam for this drawing (Contractor cap). It was not to standard.'));
+  assert.ok(html.includes('data-sh="1"') && html.includes('sc-accepted'));
+  const tagRow = rowFor(html, '21-V-3');
+  assert.ok(tagRow.includes('Accepted'), tagRow);
+  const boxes = V.boxRects(ACCEPTED, 1);
+  assert.equal(boxes.find(b => b.sh === 1).kind, 'accepted');
+  assert.equal(boxes.find(b => b.i === 2).kind, 'accepted');
+  assert.ok(!V.resultsHtml(MARKS).includes('accepted'), 'a check with nothing accepted says nothing about it');
+});
+
+test('markDetail: an accepted mark says who accepted it and what it was; a flagged mark offers to be accepted, by shape or by tag', () => {
+  const a = V.markDetail(ACCEPTED, { sh: 1 });
+  assert.equal(a.tone, 'acc'); assert.equal(a.badge, 'Accepted'); assert.equal(a.accepted.by, 'Sam'); assert.equal(a.accepted.scope, 'drawing'); assert.equal(a.accepted.was, 'not-standard');
+  assert.match(a.why, /Accepted by Sam/); assert.ok(!a.accept);
+  const t = V.markDetail(ACCEPTED, { i: 2 });
+  assert.equal(t.tone, 'acc'); assert.equal(t.accepted.was, 'look');
+  const withSig = { ...MARKS, shapes: [MARKS.shapes[0], { ...MARKS.shapes[1], sig: 'aaaa0001-3' }, ...MARKS.shapes.slice(2)] };
+  assert.deepEqual(V.markDetail(withSig, { sh: 1 }).accept, { kind: 'shape', sig: 'aaaa0001-3', name: 'CAPPED END/THREADED PLUG', was: 'not-standard' });
+  assert.deepEqual(V.markDetail(MARKS, { i: 2 }).accept, { kind: 'tag', tag: '21-V-3', vkind: 'look', name: '21-V-3', was: 'look' });
+  assert.deepEqual(V.markDetail(MARKS, { i: 1 }).accept, { kind: 'tag', tag: '21-V-2', vkind: 'wrong-family', name: '21-V-2', was: 'wrong-family' });
+  assert.equal(V.markDetail(MARKS, { i: 0 }).accept, undefined);   // a mark that is fine needs nothing accepting
+  assert.equal(V.markDetail(MARKS, { sh: 0 }).accept, undefined);
+});
+
+test('markDetail: a flagged shape from a check made before fingerprints says to run the check again rather than offering to accept', () => {
+  const old = V.markDetail(MARKS, { sh: 1 });   // MARKS shapes carry no sig
+  assert.equal(old.accept, undefined); assert.match(old.acceptHint, /Run Check symbols again/);
+  assert.equal(V.markDetail(MARKS, { sh: 0 }).acceptHint, undefined);
 });

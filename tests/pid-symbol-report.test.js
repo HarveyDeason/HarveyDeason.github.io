@@ -36,7 +36,7 @@ test('buildReportModel: front-page facts, counts and numbered rows in screen ord
   assert.equal(m.run.stoppedLine, '');
   assert.equal(typeof m.run.seconds, 'number');
   const [s1, s2, s3] = m.sheets;
-  assert.deepEqual(s1.counts, { ok: 3, 'off-size': 1, 'wrong-family': 1, exception: 1, look: 1, 'not-checked': 4 });
+  assert.deepEqual(s1.counts, { ok: 3, 'off-size': 1, 'wrong-family': 1, exception: 1, look: 1, 'not-checked': 4, accepted: 0 });
   assert.equal(s1.rows.length, 11);
   assert.deepEqual(s1.rows.map(r => r.no), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.equal(s1.rows[0].kind, 'wrong-family');
@@ -109,7 +109,7 @@ test('workbookRows and writeWorkbook: Tags, Sheets and About', async () => {
   assert.deepEqual(w.tags.columns, ['Drawing', 'Revision', 'No.', 'Tag', 'Function code', 'Verdict', 'Symbol', 'Tag identifier', 'Size %',
     'Score %', 'Filled', 'Letters', 'Closest in family', 'Closest score %', 'Detail']);
   assert.deepEqual(w.sheets.columns, ['Drawing', 'Revision', 'Family', 'Pre-check', 'Result', 'Reason', 'OK', 'OK, off size', 'Wrong family',
-    'Approved exception', 'Needs a look', 'Not checked', 'Time (s)', 'Timed out', 'Pages', 'Tag bubbles', 'Not to standard', 'Not identified', 'Standard']);
+    'Approved exception', 'Needs a look', 'Not checked', 'Accepted', 'Time (s)', 'Timed out', 'Pages', 'Tag bubbles', 'Not to standard', 'Not identified', 'Standard']);
   assert.equal(w.tags.rows.length, 11);
   assert.ok(w.tags.rows.every(r => r[0] === 'INV-0001' && r.length === 15));
   assert.equal(w.sheets.rows.length, 3);
@@ -393,4 +393,39 @@ test('the standard each sheet was checked against: on its row, and the distinct 
   const rows = M.workbookRows(m).sheets;
   assert.ok(rows.columns.includes('Standard'));
   assert.equal(rows.rows[1][rows.columns.indexOf('Standard')], 'Checked against: P 1');
+});
+
+// ── Accepted marks: the report says what the screen says (assets/js/pid-approvals.js) ──
+import { makeApproval, applyApprovals } from '../assets/js/pid-approvals.js';
+test('an accepted tag verdict is counted and listed as Accepted, after the unresolved ones, with who accepted it', () => {
+  const tag = RESULT.verdicts.find(v => v.verdict === 'look').tag;
+  const a = makeApproval({ scope: 'drawing', drawing: 'INV-0001', kind: 'tag', tag, vkind: 'look', by: 'Sam', at: '2026-12-02T10:00:00.000Z', reason: 'Contractor variant' });
+  const got = applyApprovals(RESULT, [a], { drawing: 'INV-0001', rev: 'C01' });
+  assert.equal(got.accepted, 1);
+  const m = model({ outcomes: [{ ...checked, result: got.result }], stopped: false, ms: 1 });
+  const s = m.sheets[0];
+  assert.equal(s.counts.accepted, 1); assert.equal(s.counts.look, 0);
+  const row = s.rows.find(r => r.tag === tag);
+  assert.equal(row.kind, 'accepted'); assert.equal(row.label, 'Accepted');
+  assert.equal(row.detail, 'Accepted by Sam for this drawing (Contractor variant). It was needing a look.');
+  assert.ok(s.rows.indexOf(row) > s.rows.findIndex(r => r.kind === 'not-checked') && s.rows.indexOf(row) < s.rows.findIndex(r => r.kind === 'ok'));
+  assert.equal(M.PRINT_COLOURS.accepted, '#1565C0');
+  const w = M.workbookRows(m);
+  assert.ok(w.sheets.columns.includes('Accepted'));
+  assert.equal(w.sheets.rows[0][w.sheets.columns.indexOf('Accepted')], 1);
+  assert.equal(w.tags.rows.find(r => r[3] === tag)[5], 'Accepted');
+});
+
+test('an accepted shape leaves the flagged rows, is counted on the shape line, and is named Accepted in the Symbols sheet', () => {
+  const withSigs = { ...VERDICT_RESULT, shapes: VERDICT_RESULT.shapes.map(s => ({ ...s, sig: 'sig' + s.id + '-1' })) };
+  const a = makeApproval({ scope: 'project', kind: 'shape', sig: 'sig1-1', by: 'Sam', at: '2026-12-02T10:00:00.000Z', reason: 'Contractor cap' });
+  const got = applyApprovals(withSigs, [a], { drawing: 'INV-0001', rev: 'C01' });
+  const m = model({ outcomes: [{ ...checked, result: got.result }], stopped: false, ms: 1 }), s = m.sheets[0];
+  assert.equal(s.shapeRows.length, 1);                      // the other amber shape is still listed
+  assert.equal(s.redRows.length, 2);                        // reds are untouched
+  assert.ok(s.shapeLine.includes('1 accepted'), s.shapeLine);
+  const w = M.workbookRows(m);
+  const accepted = w.symbols.rows.find(r => r[10] === 'Accepted');
+  assert.ok(accepted, 'a Symbols row for the accepted shape');
+  assert.equal(accepted[11], 'Accepted by Sam for this project (Contractor cap). It was not to standard.');
 });

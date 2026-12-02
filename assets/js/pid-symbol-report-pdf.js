@@ -42,6 +42,7 @@ const KEY = {
   exception: 'Nothing recognised; this family has approved exceptions.',
   look: 'Nothing recognised beside the tag.',
   'not-checked': 'The check could not judge this tag; the row says why.',
+  accepted: 'Flagged, then looked at and accepted by a person; the row says who and why.',
 };
 const SYMBOL_KEY = 'Standard symbol with no tag: found on the sheet, with no readable tag beside it. Listed, not flagged.';
 /** What the symbol check does, for the front page of a symbols-first report. */

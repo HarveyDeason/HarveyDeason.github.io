@@ -8,7 +8,7 @@
 // They are kept here as plain text: the PDF renderer passes them through
 // pdfSafe, and the workbook strips control characters.
 
-import { FAMILY_NOTE, VERDICT_LABELS, kindOf, ROW_ORDER, SUMMARY_ORDER, verdictSentence, bubbleSummary, symbolSummary, SKIPPED_NOTE, tagsTimedOut, shapeWhy, NOT_STANDARD_COLOUR, NOT_IDENTIFIED_COLOUR, OPERATORS_NOTE, reasonText, markLine, VERDICTS, verdictOf, partsName } from './pid-symbol-check-view.js';
+import { acceptedSentence, FAMILY_NOTE, VERDICT_LABELS, kindOf, ROW_ORDER, SUMMARY_ORDER, verdictSentence, bubbleSummary, symbolSummary, SKIPPED_NOTE, tagsTimedOut, shapeWhy, NOT_STANDARD_COLOUR, NOT_IDENTIFIED_COLOUR, OPERATORS_NOTE, reasonText, markLine, VERDICTS, verdictOf, partsName } from './pid-symbol-check-view.js';
 import { STATUS_LABELS } from './pid-precheck.js';
 import { REASONS } from './pid-symbol-report-run.js';
 
@@ -16,6 +16,7 @@ export const SHORT_NOTE = 'It checks the family of symbol, not which member of i
 export const TIMED_OUT = 'The check stopped at its time limit. Tags it did not reach are marked Not checked.';
 export const FALLBACK = 'The drawing could not be copied into this report. Results are listed below; open the sheet in the tool to see the boxes.';
 export const PRINT_COLOURS = { ok: '#2E7D32', 'off-size': '#E08E00', exception: '#E08E00', look: '#E08E00', 'wrong-family': '#C62828', 'not-checked': '#757575',
+  accepted: '#1565C0',     // a flagged mark someone has looked at and accepted
   symbol: '#546E7A',     // a standard symbol with no tag beside it
   'not-standard': NOT_STANDARD_COLOUR,     // a shape not to standard (phase 3)
   'not-identified': NOT_IDENTIFIED_COLOUR, // a shape looked at and matched to no standard symbol: a thin red line
@@ -103,7 +104,7 @@ function symbolParts(result, vt) {
     const names = mine.map(i => str(raw[i].name));
     if (str(obj(s.operator).name)) names.push(str(s.operator.name));
     const c = obj(s.closest);
-    return { ...first, symbol: (s.standard === true && partsName(s.parts)) || names.join(' + '), toStandard: toStandard(s), why: (marked && reasonText(s)) || shapeWhy(s), closest: s.standard === true ? '' : str(c.name),
+    return { ...first, symbol: (s.standard === true && partsName(s.parts)) || names.join(' + '), toStandard: verdictOf(s) === 'accepted' ? 'Accepted' : toStandard(s), why: verdictOf(s) === 'accepted' ? acceptedSentence(s) : (marked && reasonText(s)) || shapeWhy(s), closest: s.standard === true ? '' : str(c.name),
       closestScore: s.standard !== true && isNum(c.score) ? c.score : null };
   });
   for (const s of all) if (!inShape.has(s)) allSymbols.push(symbolEntry(s));
@@ -216,7 +217,7 @@ export function workbookRows(model) {
   const symbols = { columns: ['Drawing', 'Revision', 'Page', 'Symbol', 'One of', 'Tag identifier', 'Size %', 'Score %', 'Tag', 'Note',
     'To standard?', 'Why', 'Closest', 'Closest score %'], rows: [] };
   const sh = { columns: ['Drawing', 'Revision', 'Family', 'Pre-check', 'Result', 'Reason', 'OK', 'OK, off size', 'Wrong family',
-    'Approved exception', 'Needs a look', 'Not checked', 'Time (s)', 'Timed out', 'Pages', 'Tag bubbles', 'Not to standard', 'Not identified', 'Standard'], rows: [] };
+    'Approved exception', 'Needs a look', 'Not checked', 'Accepted', 'Time (s)', 'Timed out', 'Pages', 'Tag bubbles', 'Not to standard', 'Not identified', 'Standard'], rows: [] };
   for (const s of sheets) {
     const checked = s.status === 'checked';
     for (const r of asArr(s.rows).filter(x => x && typeof x === 'object')) {

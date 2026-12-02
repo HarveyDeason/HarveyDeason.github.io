@@ -347,6 +347,25 @@ const tagCodes = tagId => str(tagId).toUpperCase().split(/[\s,/;]+/).filter(Bool
 
 const groupKey = g => (typeof g === 'string' ? g.replace(/\s+/g, ' ').trim().toUpperCase() : '');
 const inSuitGroup = (cfg, group) => !!groupKey(group) && asArr(cfg && cfg.suitGroups).some(g => groupKey(g) === groupKey(group));
+// A fingerprint of a shape's drawn ink, relative to its own box: the same shape drawn anywhere (or on another revision) gives the same one,
+// a different shape another. What accepting a mark remembers. Half a point of rounding; '' for a shape with no usable ink.
+function shapeSig(S, pieces, box) {
+  try {
+    const x0 = box[0], y0 = box[1], q = v => Math.round(v * 2), rows = [];
+    for (const i of pieces) {
+      const g = S[i];
+      if (!Array.isArray(g) || !g.slice(0, 4).every(isNum)) continue;
+      const a = [q(g[0] - x0), q(g[1] - y0)], b = [q(g[2] - x0), q(g[3] - y0)];
+      rows.push((a[0] - b[0] || a[1] - b[1]) <= 0 ? a.concat(b).join(',') : b.concat(a).join(','));
+    }
+    if (!rows.length) return '';
+    rows.sort();
+    const text = rows.join(';');
+    let h = 2166136261;
+    for (let k = 0; k < text.length; k++) { h ^= text.charCodeAt(k); h = Math.imul(h, 16777619) >>> 0; }
+    return h.toString(16).padStart(8, '0') + '-' + rows.length;
+  } catch { return ''; }
+}
 const NEAR_CLOSED_GAP = 3;       // points: a path whose ends are this close (and within NEAR_CLOSED_SHARE of its size) counts as closed, for the fill
 const NEAR_CLOSED_SHARE = 0.3;
 function prepareOne(symbol, cfg) {
@@ -2847,7 +2866,7 @@ export function judgeShapes(ctx) {
         if (bodyBoxes.has(m)) bodyBoxes.set(out[out.length - 1], bodyBoxes.get(m));
         return;
       }
-      const base = { id: fi, box: f.box.map(round3), standard: null, verdict: 'not-judged', reason: null, why: 'time', explained: 0, share: null,
+      const base = { id: fi, box: f.box.map(round3), sig: shapeSig(S, f.pieces, f.box), standard: null, verdict: 'not-judged', reason: null, why: 'time', explained: 0, share: null,
         symbols: [...new Set(f.spots.map(sp => sp.symbol).filter(Number.isInteger))].sort((a, b) => a - b), operator: null, closest: null };
       if (clock() > deadline) { out.push(base); return; }
       // A shape that is only line marks on a line (ticks standing alone): part of that line, no box (counted).

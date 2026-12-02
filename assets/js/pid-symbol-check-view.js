@@ -9,6 +9,7 @@
 // not know is shown as "Not checked", never trusted as a class name.
 
 import { esc } from './pid-symbols-view.js';
+import { scopeLabel } from './pid-approvals.js';
 
 const isNum = x => typeof x === 'number' && Number.isFinite(x);
 const asArr = x => (Array.isArray(x) ? x : []);
@@ -20,11 +21,11 @@ const count = x => (isNum(x) && x > 0 ? Math.floor(x) : 0);
 export const FAMILY_NOTE = 'This check confirms that a standard symbol of the right family sits beside each tag. '
   + 'It cannot tell whether the right member of that family was chosen: a ball valve drawn where a butterfly valve was intended passes.';
 export const VERDICT_LABELS = { ok: 'OK', 'off-size': 'OK, off size', 'wrong-family': 'Wrong family',
-  exception: 'Approved exception', look: 'Needs a look', 'not-checked': 'Not checked' };
+  exception: 'Approved exception', look: 'Needs a look', 'not-checked': 'Not checked', accepted: 'Accepted' };
 
 const COULD_NOT_RUN = 'The symbol check could not run on this sheet.';
-export const SUMMARY_ORDER = ['ok', 'off-size', 'wrong-family', 'exception', 'look', 'not-checked'];
-export const ROW_ORDER = ['wrong-family', 'look', 'exception', 'off-size', 'not-checked', 'ok'];   // what needs attention first
+export const SUMMARY_ORDER = ['ok', 'off-size', 'wrong-family', 'exception', 'look', 'not-checked', 'accepted'];
+export const ROW_ORDER = ['wrong-family', 'look', 'exception', 'off-size', 'not-checked', 'accepted', 'ok'];   // what needs attention first
 // hasOwnProperty, not `in`: a verdict of 'constructor' must not pass as known.
 export const kindOf = v => (v && Object.prototype.hasOwnProperty.call(VERDICT_LABELS, v.verdict) ? v.verdict : 'not-checked');
 const usable = result => !!result && typeof result === 'object' && result.ok === true && Array.isArray(result.verdicts);
@@ -67,7 +68,7 @@ export const NOT_STANDARD_COLOUR = '#E08E00';
 export const NOT_IDENTIFIED_COLOUR = '#C62828';
 export const KEY_NOT_STANDARD = 'Not to standard: the reason names the standard symbol it departs from';
 export const KEY_NOT_IDENTIFIED = 'Not identified: looked at, not matched to any standard symbol; check by eye';
-export const VERDICTS = ['standard', 'not-standard', 'not-identified', 'not-judged'];
+export const VERDICTS = ['standard', 'not-standard', 'not-identified', 'not-judged', 'accepted'];
 // A shape's verdict. Results from before the redesign carry none: fall back on `standard`.
 export const verdictOf = s => (VERDICTS.includes(s.verdict) ? s.verdict : s.standard === true ? 'standard' : s.standard === false ? 'not-standard' : s.standard === null ? 'not-judged' : '');
 const hasVerdicts = list => !!list && list.some(s => VERDICTS.includes(s.verdict));
@@ -104,6 +105,7 @@ export function markLine(result) {
   if (!list || !list.length) return '';
   const n = v => list.filter(s => verdictOf(s) === v).length;
   const parts = [n('standard') + ' standard', n('not-standard') + ' not to standard', n('not-identified') + ' not identified'];
+  if (n('accepted')) parts.push(n('accepted') + ' accepted');
   // Ticks standing alone on a line, read as part of it (counted, so the class is visible).
   if (isNum(result.lineMarks) && result.lineMarks > 0) parts.push(result.lineMarks === 1 ? '1 line mark read as part of its line' : result.lineMarks + ' line marks read as part of their lines');
   if (result.readFrom === 'paths') parts.push('Read from: drawn paths');
@@ -162,8 +164,17 @@ export function symbolSummary(result) {
   }
 }
 
+const WAS_WORDS = { 'not-standard': 'not to standard', 'not-identified': 'not identified', look: 'needing a look', exception: 'an approved exception', 'off-size': 'off size', 'wrong-family': 'the wrong family' };
+/** What an accepted mark says: who accepted it, for what, why, and what it was before. Plain text. */
+export function acceptedSentence(x) {
+  const a = x && typeof x === 'object' && x.acceptedBy && typeof x.acceptedBy === 'object' ? x.acceptedBy : {};
+  const scope = scopeLabel(a);
+  return 'Accepted' + (str(a.by) ? ' by ' + str(a.by) : '') + (scope ? ' for ' + scope : '') + (str(a.reason) ? ' (' + str(a.reason) + ')' : '')
+    + (WAS_WORDS[str(x && x.was)] ? '. It was ' + WAS_WORDS[str(x.was)] : '') + '.';
+}
 // The sentence for one verdict. Plain text: the caller escapes it.
 function sentence(v, kind) {
+  if (kind === 'accepted') return acceptedSentence(v);
   if (kind === 'not-checked') return str(v.why) || 'Not checked.';
   const c = v.closest && typeof v.closest === 'object' ? v.closest : null;
   if (v.bubble === true) {
@@ -236,7 +247,7 @@ export function resultsHtml(result) {
     + '<div class="sc-note">' + esc(FAMILY_NOTE) + '</div>'
     + '<div class="sc-summary">'
     + (tagsTimedOut(result) ? 'The check stopped at its time limit. Tags it did not reach are marked Not checked. ' : '')
-    + 'Results are shown here and are not saved.</div>'
+    + 'Results are kept with the sheet when a project folder is connected.</div>'
     + (printed && lt ? '<div class="sc-summary">' + esc(letterLine(lt)) + '</div>' : '')
     + (bubbleSummary(result) ? '<div class="sc-summary">' + esc(bubbleSummary(result)) + '</div>' : '')
     + (symbolSummary(result) ? '<div class="sc-summary">' + esc(symbolSummary(result)) + '</div>' : '')
@@ -255,6 +266,12 @@ export function resultsHtml(result) {
       out += '<li><button type="button" class="sc-row sc-not-standard" data-act="sym-jump-shape" data-sh="' + n + '">'
         + '<strong>Not to standard</strong> <span class="sc-detail">' + esc(newStyle ? amberText(s) : shapeWhy(s) + '; ' + closestText(s)) + '</span></button></li>';
     }
+    out += '</ul>';
+  }
+  const accepted = (shapesOf(result) || []).map((s, n) => ({ s, n })).filter(x => verdictOf(x.s) === 'accepted');
+  if (accepted.length) {
+    out += '<div class="sc-summary"><strong>Accepted</strong>: ' + plural(accepted.length, 'shape', 'shapes') + '</div><ul class="sc-list">';
+    for (const { s, n } of accepted) out += '<li><button type="button" class="sc-row sc-accepted" data-act="sym-jump-shape" data-sh="' + n + '"><strong>Accepted</strong> <span class="sc-detail">' + esc(acceptedSentence(s)) + '</span></button></li>';
     out += '</ul>';
   }
   const unknown = newStyle ? shapesOf(result).filter(s => verdictOf(s) === 'not-identified').length : 0;
@@ -356,6 +373,7 @@ export function boxRects(result, scale) {
     if (v === 'standard') out.push({ sh: n, ...jump, kind: 'standard', ...rect(s.box), title: 'Standard symbol: ' + shapeName(result, s) + '.' + tagged });
     else if (v === 'not-standard') out.push({ sh: n, ...jump, ...(newStyle ? { num: ++amber } : {}), kind: 'not-standard', ...rect(s.box), title: 'Not to standard: ' + (newStyle ? amberText(s) : shapeWhy(s) + '. ' + closestText(s)) + '.' + tagged });
     else if (v === 'not-identified') out.push({ sh: n, kind: 'not-identified', ...rect(s.box), title: 'Not identified: check by eye.' });
+    else if (v === 'accepted') out.push({ sh: n, kind: 'accepted', ...rect(s.box), title: acceptedSentence(s) });
     else if (v === 'not-judged') out.push({ sh: n, kind: 'not-judged', ...rect(s.box), title: 'Not judged: time limit.' });
   });
   const area = result.drawingArea && typeof result.drawingArea === 'object' ? result.drawingArea : null;
@@ -367,8 +385,8 @@ export function boxRects(result, scale) {
 // ── What a click on a box shows ──────────────────────────────────────────────
 // The mark's own check in plain text (the page escapes it), and the legend symbol as a small drawing. Nothing here is trusted: names come from
 // the sheet and from a library in a shared folder.
-const TONE = { standard: 'ok', 'not-standard': 'warn', 'not-identified': 'bad', 'not-judged': 'grey' };
-const TAG_TONE = { ok: 'ok', 'off-size': 'warn', look: 'warn', exception: 'warn', 'wrong-family': 'bad', 'not-checked': 'grey' };
+const TONE = { standard: 'ok', 'not-standard': 'warn', 'not-identified': 'bad', 'not-judged': 'grey', accepted: 'acc' };
+const TAG_TONE = { ok: 'ok', 'off-size': 'warn', look: 'warn', exception: 'warn', 'wrong-family': 'bad', 'not-checked': 'grey', accepted: 'acc' };
 const sentenceCase = t => (t ? t.charAt(0).toUpperCase() + t.slice(1) : '');
 const barOf = (label, v) => (isNum(v) ? { label, value: Math.max(0, Math.min(1, v)) } : null);
 const canon = n => str(n).replace(/\s+/g, ' ').trim().toUpperCase();
@@ -397,12 +415,18 @@ export function markDetail(result, ref) {
         return { ...base, badge: 'Standard', name: shapeName(result, s), why: 'Every line of this mark is explained by the standard symbol' + (parts ? ': ' + parts : '') + '.',
           legend: body ? str(body.name) : cname, legendLabel: 'Legend symbol' };
       }
+      // What accepting this mark would remember: its shape, which only a check made since fingerprints were added carries.
+      const offer = name => (str(s.sig) ? { accept: { kind: 'shape', sig: str(s.sig), name, was: v } } : { acceptHint: 'Run Check symbols again to accept this mark.' });
       if (v === 'not-standard') {
-        return { ...base, badge: 'Not to standard', name: (r && str(r.name)) || cname || shapeName(result, s), why: sentenceCase(amberText(s)) + '.',
-          legend: (r && str(r.name)) || cname, legendLabel: 'Closest legend symbol' };
+        const name = (r && str(r.name)) || cname || shapeName(result, s);
+        return { ...base, ...offer(name), badge: 'Not to standard', name, why: sentenceCase(amberText(s)) + '.', legend: (r && str(r.name)) || cname, legendLabel: 'Closest legend symbol' };
       }
       if (v === 'not-identified') {
-        return { ...base, badge: 'Not identified', name: 'No standard symbol fits', why: sentenceCase(shapeWhy(s) || 'no standard symbol fits') + '. Check by eye.', legend: cname, legendLabel: 'Closest legend symbol' };
+        return { ...base, ...offer('No standard symbol fits'), badge: 'Not identified', name: 'No standard symbol fits', why: sentenceCase(shapeWhy(s) || 'no standard symbol fits') + '. Check by eye.', legend: cname, legendLabel: 'Closest legend symbol' };
+      }
+      if (v === 'accepted') {
+        return { ...base, badge: 'Accepted', name: (r && str(r.name)) || cname || shapeName(result, s), why: acceptedSentence(s), legend: (r && str(r.name)) || cname, legendLabel: 'Closest legend symbol',
+          accepted: { ...(s.acceptedBy && typeof s.acceptedBy === 'object' ? s.acceptedBy : {}), was: str(s.was) } };
       }
       return { ...base, badge: 'Not judged', name: 'Not judged', why: 'Not judged: the check reached its time limit.', legend: '', legendLabel: '' };
     }
@@ -418,8 +442,11 @@ export function markDetail(result, ref) {
       if (isNum(v.sizePct)) rows.push(['Size', count(v.sizePct) + '% of legend size']);
       if (v.filled === true) rows.push(['Drawn', 'Filled in (normally closed)']);
       const matched = str(v.symbol), near = c && str(c.symbol) ? str(c.symbol) : '';
+      const flagged = kind === 'look' || kind === 'exception' || kind === 'off-size' || kind === 'wrong-family';
       return { tone: TAG_TONE[kind], badge: VERDICT_LABELS[kind], name: matched || near || str(v.tag) || 'Tag', bars: [barOf('Match', isNum(v.score) ? v.score : c && c.score)].filter(Boolean), rows,
-        why: sentence(v, kind), legend: matched || near, legendLabel: matched && (kind === 'ok' || kind === 'off-size' || kind === 'wrong-family') ? 'Legend symbol' : 'Closest legend symbol', box: box ? box.slice() : null };
+        why: sentence(v, kind), legend: matched || near, legendLabel: matched && (kind === 'ok' || kind === 'off-size' || kind === 'wrong-family') ? 'Legend symbol' : 'Closest legend symbol', box: box ? box.slice() : null,
+        ...(flagged && str(v.tag) ? { accept: { kind: 'tag', tag: str(v.tag), vkind: kind, name: str(v.tag), was: kind } } : {}),
+        ...(kind === 'accepted' ? { accepted: { ...(v.acceptedBy && typeof v.acceptedBy === 'object' ? v.acceptedBy : {}), was: str(v.was) } } : {}) };
     }
     if (Number.isInteger(ref.s) && ref.s >= 0) {
       const list = symbolsOf(result), s = list && list[ref.s];
