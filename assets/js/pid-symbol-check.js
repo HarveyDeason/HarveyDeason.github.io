@@ -1657,9 +1657,18 @@ const TO_SUIT_STRETCH = 4;    // and may be stretched this much more one way tha
 const TO_SUIT_FRAME = 0.5;    // its walls frame it when they cover this share of its legend box each way
 const TO_SUIT_SIDE = 60;      // points (at the sheet's symbol size): a shape a structure is fitted to is at least this long
 
+// A structure drawn to suit resized the way a designer resizes it: its details keep their size and hold to the nearest of its two ends and its
+// middle (a MANHOLE's walls stay as thick, its neck on top as wide and centred), and only the space between them grows or shrinks. A coordinate v
+// on a side len long, the side now newLen: its distance from the nearest of 0, len / 2 and len is kept from the same place on the new side.
+const anchoredAt = (v, len, newLen) => {
+  const refs = [0, len / 2, len], now = [0, newLen / 2, newLen];
+  let k = 0;
+  for (let j = 1; j < 3; j++) if (Math.abs(v - refs[j]) < Math.abs(v - refs[k])) k = j;
+  return now[k] + (v - refs[k]);
+};
 // The quick look for a stretched fit: about 30 of the symbol's points, stretched into the box at orientation o,
 // must land on the drawing's ink (grown by the tolerance) at the quick-look share. No bitmap is made.
-function quickFit(prepared, o, box, near, cfg, whole = false) {
+function quickFit(prepared, o, box, near, cfg, whole = false, anchored = false) {
   const p = asObj(prepared);
   if (!(p.w > 0 && p.h > 0) || !(near && near.data)) return false;
   const frame = whole ? null : fitFrame(p), fr = frame || [0, 0, p.w, p.h], pw = fr[2] - fr[0], ph = fr[3] - fr[1];
@@ -1670,7 +1679,8 @@ function quickFit(prepared, o, box, near, cfg, whole = false) {
   const pts = frame ? framedPoints(p, frame) : asArr(p.points);
   if (!pts.length) return false;
   const [a, b, c, d] = ORIENTATIONS[o];
-  const at = (x, y) => [a * x * sx + c * y * sy, b * x * sx + d * y * sy];
+  const pos = anchored ? (x, y) => [anchoredAt(x, pw, pw * sx), anchoredAt(y, ph, ph * sy)] : (x, y) => [x * sx, y * sy];
+  const at = (x, y) => { const m = pos(x, y); return [a * m[0] + c * m[1], b * m[0] + d * m[1]]; };
   const cs = [at(0, 0), at(pw, 0), at(0, ph), at(pw, ph)];
   const tx = box[0] - Math.min(...cs.map(q => q[0])), ty = box[1] - Math.min(...cs.map(q => q[1]));
   const step = 2 * Math.max(1, Math.floor(pts.length / 2 / 30));
@@ -1713,7 +1723,7 @@ const scaleOk = (p, sx, sy, b) => (p.toSuit === true ? Math.min(sx, sy) >= TO_SU
 
 // A library symbol stretched to fill a box at orientation o (0-7): { p (prepared), placement }, or null when the
 // stretch is more than STRETCH_MAX one way than the other, or far outside the size band.
-function boxFit(prepared, o, box, band, whole = false) {
+function boxFit(prepared, o, box, band, whole = false, anchored = false) {
   const p = asObj(prepared), sym = asObj(p.symbol);
   if (!(isNum(p.w) && isNum(p.h) && p.w > 0 && p.h > 0)) return null;
   // A structure drawn to suit is fitted by its walls: only its paths within them, shifted to them.
@@ -1726,7 +1736,9 @@ function boxFit(prepared, o, box, band, whole = false) {
   if (!(sx > 0 && sy > 0) || Math.max(sx, sy) / Math.min(sx, sy) > (p.toSuit === true ? TO_SUIT_STRETCH : STRETCH_MAX) || !scaleOk(p, sx, sy, b)) return null;
   const scaled = { ...sym, w: pw * sx, h: ph * sy, flags: { ...asObj(sym.flags), simple: false, stretch: false, manual: false },
     paths: asArr(sym.paths).filter(q => fr[0] === 0 && fr[1] === 0 && fr[2] === p.w && fr[3] === p.h || within(q))
-      .map(q => ({ ...q, segs: asArr(q.segs).map((v, i) => (i % 2 === 0 ? (v - fr[0]) * sx : (v - fr[1]) * sy)) })) };
+      .map(q => ({ ...q, segs: asArr(q.segs).map((v, i) => (anchored
+        ? (i % 2 === 0 ? anchoredAt(v - fr[0], pw, pw * sx) : anchoredAt(v - fr[1], ph, ph * sy))
+        : (i % 2 === 0 ? (v - fr[0]) * sx : (v - fr[1]) * sy))) })) };
   const prep = placeable(prepareOne(scaled, p.toSuit === true ? { ...cfg, maxSize: Infinity } : cfg));
   if (p.toSuit === true) prep.toSuit = true;
   const base = { o, k: 1, tx: 0, ty: 0 };
@@ -3093,10 +3105,10 @@ export function judgeShapes(ctx) {
           if (!lettersRoomOk(p, B)) continue;
           // A structure is fitted only to a shape the size of one (lr26: a LAGOON was fitted to flow arrowheads).
           if (p.toSuit === true && Math.max(B[2] - B[0], B[3] - B[1]) < TO_SUIT_SIDE * sizeScale) continue;
-          for (const whole of p.toSuit === true ? [false, true] : [true]) for (let o = 0; o < 8; o++) {
+          for (const whole of p.toSuit === true ? [false, true] : [true]) for (const anchored of p.toSuit === true ? [false, true] : [false]) for (let o = 0; o < 8; o++) {
             const bw = bareWin();
-            if (!quickFit(p, o, B, bw.near, fitBand, whole)) continue;
-            const got = boxFit(p, o, B, fitBand, whole);
+            if (!quickFit(p, o, B, bw.near, fitBand, whole, anchored)) continue;
+            const got = boxFit(p, o, B, fitBand, whole, anchored);
             if (!got) continue;
             const sc = scorePlacement(got.p, got.placement, bw, cfg);
             if (!sc || sc.score < cfg.recognise) continue;
