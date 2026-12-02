@@ -95,7 +95,7 @@ test('a METER on a pipe drawn straight through it is standard', () => {
 
 test('every shape has the fields of the result shape', () => {
   for (const s of R.shapes) {
-    assert.deepEqual(Object.keys(s).sort(), ['box', 'closest', 'explained', 'id', 'operator', 'parts', 'reason', 'share', 'standard', 'symbols', 'verdict', 'why']);
+    assert.deepEqual(Object.keys(s).sort(), ['box', 'closest', 'explained', 'id', 'operator', 'parts', 'reason', 'share', 'sig', 'standard', 'symbols', 'verdict', 'why']);
     assert.ok([true, false, null].includes(s.standard));
   }
 });
@@ -1011,4 +1011,17 @@ test('the same structure scaled evenly still fits, as before', () => {
 test('a rectangle that is not the structure is still not identified (the flexible fit does not make everything a chamber)', () => {
   const sh = judgeSplit([{ paths: [poly(at100([[0, 0], [140, 0], [140, 44], [0, 44]])), tick([100, 120, 240, 120])] }], CHAMBER_LIB, []);
   assert.notEqual(sh[0].verdict, 'standard', JSON.stringify(sh[0]));
+});
+
+// Each judged shape carries a fingerprint of its drawn ink, relative to its own box (so the same shape drawn elsewhere, or on another
+// revision, has the same one): what "accept this mark" remembers.
+const bracketAt = (dx, dy) => [tick([60 + dx, 99 + dy, 66 + dx, 99 + dy]), tick([66 + dx, 99 + dy, 66 + dx, 113 + dy]), tick([66 + dx, 113 + dy, 60 + dx, 113 + dy])];
+test('a shape carries a fingerprint that is the same wherever the same shape is drawn, and different for a different shape', () => {
+  const a = judgeSplit([{ paths: bracketAt(0, 0) }], SHAPE_LIBRARY, [])[0], b = judgeSplit([{ paths: bracketAt(300, 40) }], SHAPE_LIBRARY, [])[0];
+  const c = judgeSplit([{ paths: [...bracketAt(0, 0), tick([66, 106, 90, 106])] }], SHAPE_LIBRARY, [])[0];
+  assert.match(a.sig, /^[0-9a-f]{8}-\d+$/);
+  assert.equal(a.sig, b.sig);                        // moved: the same shape
+  assert.notEqual(a.sig, c.sig);                     // a stub added: not the same shape
+  const wider = judgeSplit([{ paths: [tick([60, 99, 72, 99]), tick([72, 99, 72, 113]), tick([72, 113, 60, 113])] }], SHAPE_LIBRARY, [])[0];
+  assert.notEqual(a.sig, wider.sig);                 // drawn wider: not the same shape
 });
