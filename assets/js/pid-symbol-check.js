@@ -2803,7 +2803,9 @@ export function judgeShapes(ctx) {
       const segs = f.pieces.map(i => { const q = S[i], a = [r2(q[0]), r2(q[1])], b = [r2(q[2]), r2(q[3])]; return (a[0] - b[0] || a[1] - b[1]) <= 0 ? a.concat(b).join(',') : b.concat(a).join(','); }).sort();
       return (f.closed ? 'c' : 'o') + f.box.map(r2).join(',') + '|' + segs.join(';');   // a closed outline is read differently from the same pieces left open
     };
-    judged.forEach((f, fi) => {
+    // Shapes are judged from a queue: one that holds several standard symbols and ink clear of them is split, and the ink is judged as a shape of its own.
+    const queue = judged.slice();
+    const judgeOne = (f, fi) => {
       let key = null;
       if (memo) { try { key = memoKey(f); } catch { key = null; } }
       if (key !== null && memo.has(key)) {
@@ -3300,6 +3302,22 @@ export function judgeShapes(ctx) {
         }
       }
 
+      // Standard symbols joined by pipework are one shape to the splitter. Ink left over that lies clear of every symbol found in it (a capped end
+      // drawn the other way round, beside two valves) is a mark of its own, judged alone: one stray piece does not box every valve and arrow beside
+      // it. Ink against a symbol's own box stays with it (an actuator the legend does not know).
+      if (!f.split && kept.filter(k => !k.op).length >= 2 && explained < cfg.shapeExplained) {
+        const stray = f.pieces.filter(i => pieceOn(S[i], mask) < 0.8);
+        if (stray.length && stray.length < f.pieces.length) {
+          const sb = boxOfPieces(S, stray);
+          if (kept.every(k => !overlaps(placedBox(k.h), sb, cfg.inkTol + 1))) {
+            const strayAt = new Set(stray), rest = f.pieces.filter(i => !strayAt.has(i));
+            f.split = true; f.pieces = rest; f.box = boxOfPieces(S, rest);
+            queue.push({ pieces: stray, spots: [], closed: false, id: Infinity, box: sb, split: true });
+            return judgeOne(f, fi);
+          }
+        }
+      }
+
       // The verdict.
       const onlyOperators = kept.length > 0 && kept.every(k => k.op);
       let standard = kept.length > 0 && !onlyOperators && explained >= cfg.shapeExplained, why = null, share = null;
@@ -3317,7 +3335,8 @@ export function judgeShapes(ctx) {
       out.push({ ...base, standard: v.verdict === 'standard', verdict: v.verdict, reason: v.reason, why, explained: round3(explained), share, operator, closest: shown, parts });
       bodyBoxes.set(out[out.length - 1], kept.filter(k => !k.op).map(k => placedBox(k.h)));
       if (key !== null) memo.set(key, out[out.length - 1]);
-    });
+    };
+    for (let qi = 0; qi < queue.length; qi++) judgeOne(queue[qi], qi);
     // A shape lying wholly inside a symbol found in another shape (a float switch's inner marks) is part of that
     // symbol: no box of its own (owner, 2026-11-20).
     const within = (b, B) => b[0] >= B[0] - 1 && b[1] >= B[1] - 1 && b[2] <= B[2] + 1 && b[3] <= B[3] + 1;

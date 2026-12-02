@@ -947,3 +947,21 @@ test('a body with its drive on the same shape: standard, the drive named as an a
   assert.equal(s.verdict, 'standard', JSON.stringify(s));
   assert.deepEqual(s.parts.map(p => p.name).sort(), ['ELECTRIC MOTOR', 'WIDGET']);
 });
+
+// Standard symbols joined by pipework make one shape for the splitter. Ink left over that lies clear of all of them (a capped end drawn the
+// other way round, beside two valves) is its own mark, so one stray piece does not draw a box round every valve and arrow beside it.
+const widgetAt = (x, y) => place(SHAPE_LIBRARY.symbols.find(s => s.name === 'WIDGET'), { x, y });
+const strayBracket = () => [tick([60, 99, 66, 99]), tick([66, 99, 66, 113]), tick([66, 113, 60, 113]), tick([66, 106, 100, 106])];
+test('two standard symbols joined by pipe with stray ink clear of them: the stray ink is its own flagged mark, the symbols stay standard', () => {
+  const sh = judgeSplit([{ paths: [...widgetAt(100, 100), ...widgetAt(160, 100), tick([124, 106, 160, 106]), ...strayBracket()] }], SHAPE_LIBRARY, [['WIDGET', { o: 0, k: 1, tx: 100, ty: 100 }], ['WIDGET', { o: 0, k: 1, tx: 160, ty: 100 }]]);
+  assert.equal(sh.length, 2, JSON.stringify(sh.map(s => [s.verdict, s.box])));
+  const std = sh.find(s => s.verdict === 'standard'), odd = sh.find(s => s.verdict !== 'standard');
+  assert.ok(std && odd, JSON.stringify(sh.map(s => s.verdict)));
+  assert.ok(std.box[0] <= 101 && std.box[2] >= 183, JSON.stringify(std.box));   // both symbols
+  assert.ok(odd.box[0] >= 59 && odd.box[2] <= 67 && odd.box[1] >= 98 && odd.box[3] <= 114, JSON.stringify(odd.box));   // just the bracket
+  assert.deepEqual(odd.symbols, []);
+});
+test('stray ink lying against a symbol (inside its box) is not split off: the shape is flagged as before', () => {
+  const sh = judgeSplit([{ paths: [...widgetAt(100, 100), ...widgetAt(160, 100), tick([124, 106, 160, 106]), tick([104, 100, 110, 94])] }], SHAPE_LIBRARY, [['WIDGET', { o: 0, k: 1, tx: 100, ty: 100 }], ['WIDGET', { o: 0, k: 1, tx: 160, ty: 100 }]]);
+  assert.equal(sh.length, 1, JSON.stringify(sh.map(s => [s.verdict, s.box])));
+});
