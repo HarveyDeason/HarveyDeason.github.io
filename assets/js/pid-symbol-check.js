@@ -216,12 +216,9 @@ function drawInto(b, paths, o, cfg) {
   const scale = isNum(o.scale) && o.scale > 0 ? o.scale : 1;
   const loops = o.fillLoops instanceof Set ? o.fillLoops : null;
   const bx0 = b.x0, by0 = b.y0;
-  for (const p of asArr(paths)) {
-    if (!p || typeof p !== 'object' || !Array.isArray(p.segs)) continue;
-    const grey = isNum(p.grey) ? p.grey : 0;
-    const white = grey >= cfg.whiteGrey, ink = grey < cfg.inkGrey;
-    if (!white && !ink) continue;
-    const px = [], sg = p.segs;
+  // A path's segments as flat pixel coordinates, placed as asked.
+  const pixelsOf = sg => {
+    const px = [];
     for (let i = 0; i + 3 < sg.length; i += 4) {
       let ax = sg[i], ay = sg[i + 1], cx = sg[i + 2], cy = sg[i + 3];
       if (pl) {
@@ -232,6 +229,16 @@ function drawInto(b, paths, o, cfg) {
       const q0 = (ax - bx0) * S, q1 = (ay - by0) * S, q2 = (cx - bx0) * S, q3 = (cy - by0) * S;
       if (isNum(q0) && isNum(q1) && isNum(q2) && isNum(q3)) px.push(q0, q1, q2, q3);
     }
+    return px;
+  };
+  // An outline stored in two open paths that close together is a loop of its own (see prepareOne): filled here, its paths are drawn below as usual.
+  if (loops) for (const lp of loops) if (lp && lp.synthetic === true && Array.isArray(lp.segs)) { const q = pixelsOf(lp.segs); if (q.length) fillPoly(b, q, 1); }
+  for (const p of asArr(paths)) {
+    if (!p || typeof p !== 'object' || !Array.isArray(p.segs)) continue;
+    const grey = isNum(p.grey) ? p.grey : 0;
+    const white = grey >= cfg.whiteGrey, ink = grey < cfg.inkGrey;
+    if (!white && !ink) continue;
+    const px = pixelsOf(p.segs);
     if (!px.length) continue;
     const filled = p.filled === true;
     if (filled) fillPoly(b, px, white ? 0 : 1);
@@ -367,6 +374,28 @@ function prepareOne(symbol, cfg) {
     const last = p.segs.length - 2;
     if (p.filled !== true && n >= 3 && n * 4 === p.segs.length
       && Math.abs(p.segs[0] - p.segs[last]) < 0.05 && Math.abs(p.segs[1] - p.segs[last + 1]) < 0.05) out.loops.push(p);
+  }
+  // A legend drawing may keep its outline in open paths that close together (the DIAPHRAGM valve: its bowtie is a one-piece path and a
+  // seven-piece one, with an arc over them). That closed chain is a loop all the same, so a valve drawn filled in still matches it whole.
+  // The longer path stands for the loop: its polygon closes on itself.
+  if (!wild) {
+    const openOnes = asArr(s.paths).filter(q => q && typeof q === 'object' && Array.isArray(q.segs) && q.filled !== true && q.segs.length >= 4 && q.segs.length % 4 === 0 && q.segs.every(isNum) && !out.loops.includes(q));
+    const first = q => [q.segs[0], q.segs[1]], last = q => [q.segs[q.segs.length - 2], q.segs[q.segs.length - 1]];
+    const same = (a, b) => Math.abs(a[0] - b[0]) < 0.05 && Math.abs(a[1] - b[1]) < 0.05;
+    for (const P of openOnes) {
+      if (P.segs.length < 12 || same(first(P), last(P))) continue;
+      const Q = openOnes.find(q => q !== P && q.segs.length < P.segs.length && same(last(P), first(q)) && same(last(q), first(P)));
+      // Its own closed outline (both paths' edges), not a path of the drawing: drawInto fills it where it is wanted, and the paths are drawn as before.
+      if (Q) {
+        // Each edge once: a legend may trace its outline twice, and the fill is even-odd, so edges drawn twice would cancel and fill nothing.
+        const all = P.segs.concat(Q.segs), edges = [], seen = new Set(), key = (x, y) => Math.round(x * 20) + ',' + Math.round(y * 20);
+        for (let i = 0; i + 3 < all.length; i += 4) {
+          const a = key(all[i], all[i + 1]), b = key(all[i + 2], all[i + 3]), k = a < b ? a + '|' + b : b + '|' + a;
+          if (!seen.has(k)) { seen.add(k); edges.push(all[i], all[i + 1], all[i + 2], all[i + 3]); }
+        }
+        out.loops.push({ ...P, segs: edges, synthetic: true });
+      }
+    }
   }
   out.keys = out.segs.slice().sort((a, b) => b[4] - a[4]).slice(0, cfg.keyLines).filter(k => k[4] >= cfg.minKeyLine);
   out.w = isNum(s.w) && s.w > 0 ? s.w : (x1 >= x0 ? x1 - x0 : 0);
