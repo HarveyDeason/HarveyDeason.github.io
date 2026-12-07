@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SITE_ORIGIN, isSafeSlug, describeExcerpt, renderEssayPage } from '../scripts/journal-render.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SITE_ORIGIN, isSafeSlug, describeExcerpt, renderEssayPage, publishablePosts, renderSitemap, renderFeed, renderLlms, renderEssayList, STATIC_PAGES } from '../scripts/journal-render.mjs';
 
 const post = (over = {}) => ({
   id: 1, slug: 'the-test-essay', dateISO: '2026-01-10T09:00:00',
@@ -82,4 +85,80 @@ test('missing or unsafe cover falls back to the portrait; empty excerpt still ge
 test('an unparseable date does not print "Invalid Date" and does not throw', () => {
   const h = renderEssayPage(post({ dateISO: 'not a date' }));
   assert.ok(!h.includes('Invalid'));
+});
+
+// —— publishable set, sitemap, feed, llms.txt, essay list, robots ——
+const many = n => Array.from({ length: n }, (_, i) => post({
+  id: i, slug: 'essay-' + i, title: 'Essay ' + i, excerpt: 'Excerpt ' + i,
+  dateISO: `2026-${String((i % 12) + 1).padStart(2, '0')}-${String((i % 27) + 1).padStart(2, '0')}T08:00:00`,
+}));
+
+test('publishablePosts keeps safe, unique, non-empty-body posts and nothing else', () => {
+  const list = [post({ slug: 'a' }), post({ slug: 'a', title: 'dup' }), post({ slug: 'Bad Slug' }), post({ slug: 'empty', html: '' }), post({ slug: 'b' }), null, 'x'];
+  const out = publishablePosts(list);
+  assert.deepEqual(out.map(p => p.slug), ['a', 'b']);
+  assert.equal(out[0].title, 'The Test Essay');        // first occurrence wins
+  assert.deepEqual(publishablePosts(null), []);
+});
+
+test('renderSitemap lists every static page and every publishable essay once, absolute, with lastmod', () => {
+  const x = renderSitemap([...many(3), post({ slug: 'Bad Slug' }), post({ slug: 'essay-1' })]);
+  assert.ok(x.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+  const locs = [...x.matchAll(/<loc>([^<]*)<\/loc>/g)].map(m => m[1]);
+  assert.equal(locs.length, STATIC_PAGES.length + 3);
+  assert.equal(new Set(locs).size, locs.length);
+  for (const l of locs) assert.ok(l.startsWith(SITE_ORIGIN + '/'), l);
+  assert.ok(locs.includes(SITE_ORIGIN + '/writing/essay-2/'));
+  assert.ok(!x.includes('Bad'));
+  assert.ok(/<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/.test(x));
+});
+
+test('renderFeed is RSS 2.0 with at most 20 newest-first items, absolute links and CDATA bodies', () => {
+  const posts = many(30).map((p, i) => ({ ...p, dateISO: `2026-01-${String(i + 1).padStart(2, '0')}T08:00:00` }));
+  const x = renderFeed(posts);
+  assert.ok(x.includes('<rss version="2.0"') && x.includes('xmlns:content="http://purl.org/rss/1.0/modules/content/"'));
+  const items = x.split('<item>').slice(1);
+  assert.equal(items.length, 20);
+  assert.ok(items[0].includes('<link>https://harveydeason.github.io/writing/essay-29/</link>'));
+  assert.ok(items[19].includes('essay-10/'));
+  assert.ok(items.every(i => i.includes('<content:encoded><![CDATA[') && i.includes('<guid isPermaLink="true">')));
+  assert.ok(x.includes('rel="self"'));
+});
+
+test('renderFeed escapes titles and keeps a CDATA terminator in a body from ending the section', () => {
+  const x = renderFeed([post({ title: 'A & B <c> "d"', html: '<p>x ]]> y</p>' })]);
+  assert.ok(x.includes('<title>A &amp; B &lt;c&gt; &quot;d&quot;</title>'));
+  const cdata = /<content:encoded><!\[CDATA\[([\s\S]*?)\]\]><\/content:encoded>/.exec(x)[1];
+  assert.ok(!cdata.includes(']]>'));
+});
+
+test('renderFeed is deterministic (no clock) and handles an empty list', () => {
+  assert.equal(renderFeed(many(3)), renderFeed(many(3)));
+  assert.ok(renderFeed([]).includes('<channel>'));
+});
+
+test('renderLlms starts with the site name and links About and every essay', () => {
+  const t = renderLlms(many(3));
+  assert.ok(t.startsWith('# Harvey Deason'));
+  assert.ok(t.includes(SITE_ORIGIN + '/about/'));
+  for (const i of [0, 1, 2]) assert.ok(t.includes(`${SITE_ORIGIN}/writing/essay-${i}/`));
+});
+
+test('renderEssayList counts publishable essays, links them relatively, newest first, escaped', () => {
+  const posts = [post({ slug: 'old', title: 'Old', dateISO: '2025-01-01T00:00:00' }), post({ slug: 'new', title: 'New <b>', dateISO: '2026-06-01T00:00:00' }), post({ slug: 'Bad Slug' })];
+  const h = renderEssayList(posts);
+  assert.ok(h.includes('<summary>All essays (2)</summary>'));
+  assert.ok(h.indexOf('/writing/new/') < h.indexOf('/writing/old/'));
+  assert.ok(h.includes('href="/writing/new/"'));
+  assert.ok(h.includes('New &lt;b&gt;') && !h.includes('<b>'));
+  assert.ok(!h.includes('Bad'));
+});
+
+test('robots.txt allows everything and points at the sitemap, with no Disallow', () => {
+  const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../robots.txt');
+  const t = fs.readFileSync(file, 'utf8');
+  assert.ok(/^User-agent: \*$/m.test(t));
+  assert.ok(/^Allow: \/$/m.test(t));
+  assert.ok(t.includes('Sitemap: https://harveydeason.github.io/sitemap.xml'));
+  assert.ok(!/Disallow/i.test(t));
 });

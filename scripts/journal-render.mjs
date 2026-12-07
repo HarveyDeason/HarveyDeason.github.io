@@ -113,3 +113,100 @@ export function renderEssayPage(post, origin = SITE_ORIGIN){
 </html>
 `;
 }
+
+// ——— the rest of the generated files ———————————————————————————————
+
+export const STATIC_PAGES = ['/', '/about/', '/tools/', '/writing/', '/contact/'];
+
+// The posts that get pages, and so the only ones listed anywhere: a safe slug,
+// first occurrence wins, and a non-empty body. Everything else is skipped.
+export function publishablePosts(posts){
+  if(!Array.isArray(posts)) return [];
+  const seen = new Set();
+  const out = [];
+  for(const p of posts){
+    if(!p || typeof p !== 'object' || !isSafeSlug(p.slug) || seen.has(p.slug)) continue;
+    if(typeof p.html !== 'string' || !p.html.trim()) continue;
+    seen.add(p.slug);
+    out.push(p);
+  }
+  return out;
+}
+
+const byNewest = (a, b) => (String(b.dateISO || '') > String(a.dateISO || '') ? 1 : String(b.dateISO || '') < String(a.dateISO || '') ? -1 : 0);
+const essayUrl = (p, origin) => `${origin}/writing/${p.slug}/`;
+
+export function renderSitemap(posts, origin = SITE_ORIGIN){
+  const urls = STATIC_PAGES.map(pg => `  <url><loc>${escText(origin + pg)}</loc></url>`);
+  for(const p of publishablePosts(posts).sort(byNewest)){
+    const last = dateOnly(p.dateISO);
+    urls.push(`  <url><loc>${escText(essayUrl(p, origin))}</loc>${last ? `<lastmod>${last}</lastmod>` : ''}</url>`);
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`;
+}
+
+// RFC 822 date from the WordPress date (no timezone), read as UTC so the output
+// never depends on the machine that generates it.
+function rfc822(iso){
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2}))?/.exec(String(iso || ''));
+  if(!m) return '';
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0))).toUTCString();
+}
+const cdata = s => '<![CDATA[' + String(s).split(']]>').join(']]]]><![CDATA[>') + ']]>';
+
+export function renderFeed(posts, origin = SITE_ORIGIN){
+  const items = publishablePosts(posts).sort(byNewest).slice(0, 20).map(p => {
+    const url = essayUrl(p, origin);
+    const pub = rfc822(p.dateISO);
+    return `    <item>
+      <title>${escText(p.title)}</title>
+      <link>${escText(url)}</link>
+      <guid isPermaLink="true">${escText(url)}</guid>${pub ? `\n      <pubDate>${pub}</pubDate>` : ''}
+      <description>${escText(describeExcerpt(p.excerpt))}</description>
+      <content:encoded>${cdata(sanitizeEssayHtml(p.html))}</content:encoded>
+    </item>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>The Journal — Harvey Deason</title>
+    <link>${escText(origin)}/writing/</link>
+    <description>Essays on doing considered work in an inconsiderate industry.</description>
+    <language>en-gb</language>
+    <atom:link href="${escText(origin)}/feed.xml" rel="self" type="application/rss+xml"/>
+${items.join('\n')}
+  </channel>
+</rss>
+`;
+}
+
+export function renderLlms(posts, origin = SITE_ORIGIN){
+  const lines = [
+    '# Harvey Deason',
+    '',
+    '> Senior design engineer in the UK water industry. Builds browser-based engineering instruments and writes a journal on work, output and the well-considered life.',
+    '',
+    '## About',
+    `- [About Harvey Deason](${origin}/about/): career, qualifications and what he builds`,
+    `- [The instruments](${origin}/tools/): single-purpose engineering tools for drawing offices and water-industry design`,
+    '',
+    '## Essays',
+  ];
+  for(const p of publishablePosts(posts).sort(byNewest)){
+    const d = describeExcerpt(p.excerpt, 120);
+    lines.push(`- [${String(p.title).replace(/[\[\]]/g, '')}](${essayUrl(p, origin)})${d ? ': ' + d : ''}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+// Collapsed plain-link list for /writing/, so the essays are in the HTML without JavaScript.
+export function renderEssayList(posts){
+  const list = publishablePosts(posts).sort(byNewest);
+  const items = list.map(p => `      <li><a href="/writing/${escAttr(p.slug)}/">${escText(p.title)}</a></li>`).join('\n');
+  return `<details class="essay-index">
+    <summary>All essays (${list.length})</summary>
+    <ul>
+${items}
+    </ul>
+  </details>`;
+}
