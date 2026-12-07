@@ -48,9 +48,11 @@
 
     const postsPromise = fetchPosts({ all: true });
     postsPromise
-      .then(p => reduce ? mountPosts('journal', p) : observeShelf('journal', p))
-      .catch(() => { journal.innerHTML =
-        '<p class="sub">The journal is momentarily unavailable. <a class="link-btn" href="https://harveydeason.wordpress.com/">Read on WordPress →</a></p>'; });
+      .then(p => reduce ? mountPosts('journal', p) : observeShelf('journal', p),
+        // Only a failed fetch says "unavailable". A bug while drawing the shelf
+        // used to land here too and was reported as a network problem.
+        () => { journal.innerHTML =
+          '<p class="sub">The journal is momentarily unavailable. <a class="link-btn" href="https://harveydeason.wordpress.com/">Read on WordPress →</a></p>'; });
 
     initPalette({ postsPromise });
     initMotion();
