@@ -14,18 +14,28 @@ export function initMotion(){
 // ——— count-up ———————————————————————————————————————————————
 // Preserves leading-zero formatting by padding to the original text length,
 // so "06" ticks up and lands on "06" (not "6").
+// Sets a counter to a number known only after page load (instrument and essay
+// counts come from data files / WordPress). Keeps the zero-padding, and the
+// count-up reads data-count as it runs, so a late value is still the one it lands on.
+export function setCount(el, n){
+  if(!el || !Number.isFinite(n)) return;
+  const pad = el.textContent.trim().length;
+  el.dataset.count = String(n);
+  el.textContent = String(n).padStart(pad, '0');
+}
+
 function countUp(reduce){
   document.querySelectorAll('[data-count]').forEach(el=>{
-    const to  = +el.dataset.count;
     const pad = el.textContent.trim().length;          // captured before we touch it
     const fmt = v => String(v).padStart(pad, '0');
 
-    if(reduce){ el.textContent = fmt(to); return; }    // snap to final value
+    if(reduce){ el.textContent = fmt(+el.dataset.count); return; }    // snap to final value
 
     const io = new IntersectionObserver(es=>es.forEach(e=>{
       if(!e.isIntersecting) return;
       const start = performance.now();
       (function tick(t){
+        const to = +el.dataset.count;                  // read live: setCount may change it
         const p = Math.min((t - start) / 1200, 1);
         el.textContent = fmt(Math.round(p * to));
         if(p < 1) requestAnimationFrame(tick);

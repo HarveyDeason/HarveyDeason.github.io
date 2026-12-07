@@ -216,6 +216,81 @@ test('fetchPosts with all:true stops at one page when there is only one', async 
   assert.equal(posts.length, 37);
 });
 
+// —— fetchPosts: light request, retry, timeout, stale fallback ——
+// (the shelf only needs title/excerpt/date/slug/cover; asking WordPress for
+// every article's full text made the first load 5-12 s on a slow connection)
+function withStorage(fn) {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: k => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: k => store.delete(k),
+  };
+  return Promise.resolve(fn(store)).finally(() => { delete globalThis.localStorage; });
+}
+
+test('fetchPosts list request asks only for the fields the shelf uses, not full article text', async () => {
+  const urls = [];
+  const fetchFn = async u => { urls.push(u); return page(2); };
+  await fetchPosts({ all: true, fetchFn });
+  const u = urls[0];
+  assert.ok(u.includes('_fields='), 'must trim fields');
+  assert.ok(/_fields=[^&]*title/.test(u) && /_fields=[^&]*excerpt/.test(u) && /_fields=[^&]*slug/.test(u) && /_fields=[^&]*date/.test(u));
+  assert.ok(!/_fields=[^&]*content/.test(u), 'list must not request the article body');
+  assert.ok(u.includes('_embed=wp:featuredmedia'), 'embed only the cover image, not authors/terms/etc');
+});
+
+test('fetchPosts retries once when the first request throws', async () => {
+  let calls = 0;
+  const fetchFn = async () => { calls++; if (calls === 1) throw new TypeError('Failed to fetch'); return page(5); };
+  const posts = await fetchPosts({ all: true, fetchFn, retryDelayMs: 0 });
+  assert.equal(calls, 2);
+  assert.equal(posts.length, 5);
+});
+
+test('fetchPosts retries once on an HTTP error status', async () => {
+  let calls = 0;
+  const fetchFn = async () => { calls++; return calls === 1 ? { ok: false, status: 503 } : page(4); };
+  const posts = await fetchPosts({ all: true, fetchFn, retryDelayMs: 0 });
+  assert.equal(calls, 2);
+  assert.equal(posts.length, 4);
+});
+
+test('fetchPosts gives up after the retry and rejects when nothing is cached', async () => {
+  let calls = 0;
+  const fetchFn = async () => { calls++; return { ok: false, status: 500 }; };
+  await assert.rejects(fetchPosts({ all: true, fetchFn, retryDelayMs: 0 }), /WordPress API error 500/);
+  assert.equal(calls, 2);
+});
+
+test('fetchPosts aborts a hanging request after the timeout and then retries', async () => {
+  let calls = 0;
+  const fetchFn = (u, opts) => {
+    calls++;
+    if (calls === 1) return new Promise((_, rej) => opts.signal.addEventListener('abort', () => rej(new Error('aborted'))));
+    return Promise.resolve(page(3));
+  };
+  const posts = await fetchPosts({ all: true, fetchFn, timeoutMs: 20, retryDelayMs: 0 });
+  assert.equal(calls, 2);
+  assert.equal(posts.length, 3);
+});
+
+test('fetchPosts falls back to the last good copy, even an old one, when WordPress is unreachable', () => withStorage(async store => {
+  const old = Array.from({ length: 6 }, (_, i) => ({ id: i, slug: 'old' + i, title: 'T' + i, excerpt: '', dateISO: '2026-01-01', cover: null, html: '' }));
+  store.set('wp:list:all', JSON.stringify({ t: Date.now() - 3 * 24 * 3600 * 1000, v: old })); // 3 days old: past the fresh window
+  const fetchFn = async () => { throw new TypeError('Failed to fetch'); };
+  const posts = await fetchPosts({ all: true, fetchFn, retryDelayMs: 0 });
+  assert.equal(posts.length, 6);
+  assert.equal(posts[0].slug, 'old0');
+}));
+
+test('fetchPosts prefers a fresh network answer over a stale copy and refreshes the cache', () => withStorage(async store => {
+  store.set('wp:list:all', JSON.stringify({ t: Date.now() - 3 * 24 * 3600 * 1000, v: [{ slug: 'old' }] }));
+  const posts = await fetchPosts({ all: true, fetchFn: async () => page(3), retryDelayMs: 0 });
+  assert.equal(posts.length, 3);
+  assert.equal(JSON.parse(store.get('wp:list:all')).v.length, 3);
+}));
+
 test('fetchPosts with all:true keeps the pages it already has if a later one fails', async () => {
   let calls = 0;
   const fetchFn = async () => {
@@ -224,4 +299,23 @@ test('fetchPosts with all:true keeps the pages it already has if a later one fai
   };
   const posts = await fetchPosts({ all: true, fetchFn });
   assert.equal(posts.length, 100);                    // partial archive beats an empty page
+});
+
+// —— front-page counters ——
+import { setCount } from '../assets/js/motion.js';
+test('setCount sets data-count and keeps the zero padding of the placeholder', () => {
+  const el = { textContent: '05', dataset: {} };
+  setCount(el, 7);
+  assert.equal(el.dataset.count, '7');
+  assert.equal(el.textContent, '07');
+  const big = { textContent: '14', dataset: {} };
+  setCount(big, 37);
+  assert.equal(big.textContent, '37');
+});
+test('setCount ignores a missing element or a non-number', () => {
+  assert.doesNotThrow(() => setCount(null, 3));
+  const el = { textContent: '05', dataset: { count: '5' } };
+  setCount(el, NaN);
+  assert.equal(el.textContent, '05');
+  assert.equal(el.dataset.count, '5');
 });

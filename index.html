@@ -23,8 +23,8 @@
             <a class="btn btn-outline" href="/writing/">Read the journal</a>
           </div>
           <div class="stats">
-            <div class="stat"><div class="n" data-count="5">05</div><div class="l">Instruments</div></div>
-            <div class="stat"><div class="n" data-count="14">14</div><div class="l">Essays</div></div>
+            <div class="stat"><div class="n" id="stat-instruments" data-count="7">07</div><div class="l">Instruments</div></div>
+            <div class="stat"><div class="n" id="stat-essays" data-count="37">37</div><div class="l">Essays</div></div>
             <div class="stat"><div class="n">BS 8888</div><div class="l">Drawn to standard</div></div>
           </div>
         </div>
@@ -62,7 +62,7 @@
     import { initGearTrain } from '/assets/js/gear-train.js';
     import { loadTools, mountTools, renderSkeletonCells } from '/assets/js/tools.js';
     import { fetchPosts, mountPosts, renderSkeletonRows } from '/assets/js/wordpress.js';
-    import { initMotion } from '/assets/js/motion.js';
+    import { initMotion, setCount } from '/assets/js/motion.js';
     import { initPalette } from '/assets/js/palette.js';
 
     mountLayout('home');
@@ -71,7 +71,7 @@
     const tools = document.getElementById('featured-tools');
     tools.innerHTML = renderSkeletonCells(3);
     const toolsPromise = loadTools();
-    toolsPromise.then(t => mountTools('featured-tools', t, 3))
+    toolsPromise.then(t => { mountTools('featured-tools', t, 3); setCount(document.getElementById('stat-instruments'), t.length); })
       .catch(()=>{ tools.innerHTML='<p class="sub">Instruments unavailable.</p>'; });
 
     const writing = document.getElementById('latest-writing');
@@ -81,8 +81,8 @@
     // them. Slicing here rather than limiting the request is what keeps those
     // two needs from fighting.
     const postsPromise = fetchPosts({ all:true });
-    postsPromise.then(p => mountPosts('latest-writing', p.slice(0, 3)))
-      .catch(()=>{ writing.innerHTML='<p class="sub">The journal is momentarily unavailable. <a class="link-btn" href="https://harveydeason.wordpress.com/">Read on WordPress →</a></p>'; });
+    postsPromise.then(p => { mountPosts('latest-writing', p.slice(0, 3)); setCount(document.getElementById('stat-essays'), p.length); },
+      () => { writing.innerHTML='<p class="sub">The journal is momentarily unavailable. <a class="link-btn" href="https://harveydeason.wordpress.com/">Read on WordPress →</a></p>'; });
 
     initPalette({ tools:toolsPromise, postsPromise });
     initMotion();

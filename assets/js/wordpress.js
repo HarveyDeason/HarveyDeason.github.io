@@ -106,31 +106,66 @@ export function renderSkeletonRows(n = 3){
 }
 
 const CACHE_TTL = 10 * 60 * 1000;
-function cacheGet(k){ try{const r=JSON.parse(localStorage.getItem(k)); if(r&&Date.now()-r.t<CACHE_TTL) return r.v;}catch{} return null; }
+// `stale: true` ignores the age: used only when WordPress cannot be reached,
+// so a visitor who has been here before still sees the last list they had.
+function cacheGet(k, { stale = false } = {}){ try{const r=JSON.parse(localStorage.getItem(k)); if(r&&(stale||Date.now()-r.t<CACHE_TTL)) return r.v;}catch{} return null; }
 function cacheSet(k,v){ try{localStorage.setItem(k,JSON.stringify({t:Date.now(),v}));}catch{} }
+
+// The shelf, the home page and the command palette only show title, excerpt,
+// date, slug and cover. Asking for every article's full text (and every embedded
+// author/term) was ~850 KB and took 5-12 s, which on a slow connection ran out
+// of patience and showed "momentarily unavailable". This asks for ~100 KB.
+// The single-post page still fetches the full article (fetchPostBySlug).
+const LIST_QUERY = '_embed=wp:featuredmedia&_fields=id,slug,date,title,excerpt,_links,_embedded';
+
+// One request with a timeout and one retry. A hanging or briefly failing
+// WordPress call is common enough that giving up on the first attempt was the
+// most likely way for the journal to disappear.
+async function getWithRetry(fetchFn, url, { timeoutMs = 20000, retryDelayMs = 800, attempts = 2 } = {}){
+  let lastErr;
+  for(let i = 0; i < attempts; i++){
+    if(i > 0 && retryDelayMs) await new Promise(r => setTimeout(r, retryDelayMs));
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+    try{
+      const res = await fetchFn(url, ctl ? { signal: ctl.signal } : undefined);
+      if(!res.ok){ lastErr = new Error('WordPress API error '+res.status); continue; }
+      return res;
+    }catch(e){ lastErr = e; }
+    finally{ if(timer) clearTimeout(timer); }
+  }
+  throw lastErr;
+}
 
 // WordPress caps per_page at 100. `all:true` follows X-WP-TotalPages so the
 // shelf and the command palette see every post rather than silently stopping
 // at the first page — the bookcase makes a truncated archive obvious.
-export async function fetchPosts({ perPage = 10, all = false, fetchFn = fetch } = {}){
+export async function fetchPosts({ perPage = 10, all = false, fetchFn = fetch, timeoutMs, retryDelayMs } = {}){
   const key = `wp:list:${all ? 'all' : perPage}`;
   const hit = cacheGet(key); if(hit) return hit;
+  const opts = { timeoutMs, retryDelayMs };
 
-  const size = all ? 100 : perPage;
-  const res = await fetchFn(`${BASE}?_embed&per_page=${size}`);
-  if(!res.ok) throw new Error('WordPress API error '+res.status);
-  let posts = (await res.json()).map(normalizePost);
+  try{
+    const size = all ? 100 : perPage;
+    const res = await getWithRetry(fetchFn, `${BASE}?${LIST_QUERY}&per_page=${size}`, opts);
+    let posts = (await res.json()).map(normalizePost);
 
-  if(all){
-    const pages = Number(res.headers?.get?.('X-WP-TotalPages')) || 1;
-    for(let page = 2; page <= pages; page++){
-      const more = await fetchFn(`${BASE}?_embed&per_page=${size}&page=${page}`);
-      if(!more.ok) break;                       // keep what we have rather than failing the page
-      posts = posts.concat((await more.json()).map(normalizePost));
+    if(all){
+      const pages = Number(res.headers?.get?.('X-WP-TotalPages')) || 1;
+      for(let page = 2; page <= pages; page++){
+        let more;
+        try{ more = await getWithRetry(fetchFn, `${BASE}?${LIST_QUERY}&per_page=${size}&page=${page}`, opts); }
+        catch{ break; }                         // keep what we have rather than failing the page
+        posts = posts.concat((await more.json()).map(normalizePost));
+      }
     }
-  }
 
-  cacheSet(key, posts); return posts;
+    cacheSet(key, posts); return posts;
+  }catch(e){
+    const old = cacheGet(key, { stale: true });   // last good copy beats an error message
+    if(old && old.length) return old;
+    throw e;
+  }
 }
 
 export async function fetchPostBySlug(slug, fetchFn = fetch){
