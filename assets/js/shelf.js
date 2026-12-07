@@ -3,7 +3,7 @@
 // deliberately absent — this module emits cloth *names* and shelf.css maps them
 // to values per light/dark mode.
 
-import { esc } from './wordpress.js';
+import { esc, essayHref } from './wordpress.js';
 
 const SERIES_RE = /^\s*weekly\s*waffle\b/i;
 const VOLUME_RE = /#\s*(\d+)/;
@@ -93,7 +93,7 @@ function fmtDate(iso){
 // Positions are proportional to height so tall and short books stay in family.
 export function renderSpine(v, tabindex = -1){
   const h = v.height;
-  return `<a class="book" href="/writing/post.html?slug=${encodeURIComponent(v.slug)}"` +
+  return `<a class="book" href="${esc(essayHref(v.slug))}"` +
     ` data-slug="${esc(v.slug)}" data-cloth="${esc(v.cloth)}" tabindex="${tabindex}"` +
     ` aria-label="${esc(v.title)}"` +
     ` data-date="${esc(fmtDate(v.dateISO))}" data-excerpt="${esc(v.excerpt)}"` +

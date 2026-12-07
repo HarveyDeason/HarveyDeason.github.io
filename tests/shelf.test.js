@@ -154,7 +154,7 @@ const full = toVolume(post());
 const single = toVolume(post({ title: 'The Unlived Life', slug: 'the-unlived-life' }));
 
 test('renderSpine links to the in-site post reader', () => {
-  assert.ok(renderSpine(full).includes('href="/writing/post.html?slug=weekly-waffle-12"'));
+  assert.ok(renderSpine(full).includes('href="/writing/weekly-waffle-12/"'));
 });
 
 test('renderSpine carries cloth and dimensions for CSS to consume', () => {

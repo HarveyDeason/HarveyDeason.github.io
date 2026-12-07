@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://harveydeason.github.io/sitemap.xml
