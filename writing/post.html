@@ -34,8 +34,8 @@
     initPalette();
 
     const slug = new URLSearchParams(location.search).get('slug');
-    fetchPostBySlug(slug).then(p => mountSinglePost('post', p))
-      .catch(() => { document.getElementById('post').innerHTML =
+    fetchPostBySlug(slug).then(p => mountSinglePost('post', p),
+      () => { document.getElementById('post').innerHTML =
         '<p class="sub">Unable to load this post. <a class="link-btn" href="https://harveydeason.wordpress.com/">Read on WordPress →</a></p>'; });
 
     initMotion();
