@@ -121,7 +121,7 @@ const LIST_QUERY = '_embed=wp:featuredmedia&_fields=id,slug,date,title,excerpt,_
 // One request with a timeout and one retry. A hanging or briefly failing
 // WordPress call is common enough that giving up on the first attempt was the
 // most likely way for the journal to disappear.
-async function getWithRetry(fetchFn, url, { timeoutMs = 20000, retryDelayMs = 800, attempts = 2 } = {}){
+async function getWithRetry(fetchFn, url, { timeoutMs = 8000, retryDelayMs = 800, attempts = 2 } = {}){
   let lastErr;
   for(let i = 0; i < attempts; i++){
     if(i > 0 && retryDelayMs) await new Promise(r => setTimeout(r, retryDelayMs));
@@ -164,15 +164,42 @@ export async function fetchPosts({ perPage = 10, all = false, fetchFn = fetch, t
   }catch(e){
     const old = cacheGet(key, { stale: true });   // last good copy beats an error message
     if(old && old.length) return old;
+    // WordPress could not be reached at all (a work firewall or content blocker
+    // can do that): fall back to the copy of the posts kept on this site.
+    const snap = await snapshotPosts(fetchFn);
+    if(snap) return all ? snap : snap.slice(0, perPage);
     throw e;
   }
 }
 
-export async function fetchPostBySlug(slug, fetchFn = fetch){
-  const res = await fetchFn(`${BASE}?_embed&slug=${encodeURIComponent(slug)}`);
-  if(!res.ok) throw new Error('WordPress API error '+res.status);
-  const arr = await res.json();
-  return arr.length ? normalizePost(arr[0]) : null;
+// data/posts.json is written by scripts/snapshot-posts.mjs. It is only a
+// fallback: it can be behind WordPress by a few posts, so it is never preferred
+// over a live answer. Anything malformed is ignored rather than trusted.
+const SNAPSHOT_URL = '/data/posts.json';
+async function snapshotPosts(fetchFn){
+  try{
+    const res = await fetchFn(SNAPSHOT_URL);
+    if(!res || !res.ok) return null;
+    const arr = await res.json();
+    if(!Array.isArray(arr)) return null;
+    const posts = arr.filter(p => p && typeof p.slug === 'string' && p.slug && typeof p.title === 'string');
+    return posts.length ? posts : null;
+  }catch{ return null; }
+}
+
+export async function fetchPostBySlug(slug, fetchFn = fetch, opts = {}){
+  try{
+    const res = await getWithRetry(fetchFn, `${BASE}?_embed&slug=${encodeURIComponent(slug)}`, opts);
+    const arr = await res.json();
+    return arr.length ? normalizePost(arr[0]) : null;
+  }catch(e){
+    // Unreachable is not "not found": use the stored copy if it has this post,
+    // otherwise report the failure rather than a false "Post not found".
+    const snap = await snapshotPosts(fetchFn);
+    const hit = snap && snap.find(p => p.slug === slug);
+    if(hit) return { ...hit, html: typeof hit.html === 'string' ? hit.html : '' };
+    throw e;
+  }
 }
 
 // allowlist DOM sanitiser (browser)

@@ -258,9 +258,9 @@ test('fetchPosts retries once on an HTTP error status', async () => {
 
 test('fetchPosts gives up after the retry and rejects when nothing is cached', async () => {
   let calls = 0;
-  const fetchFn = async () => { calls++; return { ok: false, status: 500 }; };
+  const fetchFn = async u => { if (String(u).includes('public-api')) calls++; return { ok: false, status: 500 }; };
   await assert.rejects(fetchPosts({ all: true, fetchFn, retryDelayMs: 0 }), /WordPress API error 500/);
-  assert.equal(calls, 2);
+  assert.equal(calls, 2);                       // the WordPress call plus one retry; the snapshot lookup is separate
 });
 
 test('fetchPosts aborts a hanging request after the timeout and then retries', async () => {
@@ -318,4 +318,64 @@ test('setCount ignores a missing element or a non-number', () => {
   setCount(el, NaN);
   assert.equal(el.textContent, '05');
   assert.equal(el.dataset.count, '5');
+});
+
+// —— fallback to the copy of the posts stored on this site ——
+// (a work firewall or content blocker can stop the browser reaching
+// public-api.wordpress.com at all; the journal must still show)
+import { fetchPostBySlug } from '../assets/js/wordpress.js';
+const snap = n => Array.from({ length: n }, (_, i) => ({
+  id: i, slug: 'snap-' + i, dateISO: '2026-01-0' + ((i % 9) + 1), title: 'Snap ' + i,
+  excerpt: 'Excerpt ' + i, cover: null, html: '<p>Body ' + i + '</p>',
+}));
+const routed = (snapshotBody, { snapshotOk = true } = {}) => async u => {
+  if (String(u).includes('public-api.wordpress.com')) throw new TypeError('Failed to fetch');
+  if (String(u).startsWith('/data/posts.json')) return snapshotOk ? { ok: true, json: async () => snapshotBody } : { ok: false, status: 404 };
+  throw new Error('unexpected url ' + u);
+};
+
+test('fetchPosts falls back to the site snapshot when WordPress is unreachable and nothing is cached', async () => {
+  const posts = await fetchPosts({ all: true, fetchFn: routed(snap(12)), retryDelayMs: 0 });
+  assert.equal(posts.length, 12);
+  assert.equal(posts[0].slug, 'snap-0');
+});
+
+test('fetchPosts snapshot fallback respects perPage when not all:true', async () => {
+  const posts = await fetchPosts({ perPage: 3, fetchFn: routed(snap(12)), retryDelayMs: 0 });
+  assert.equal(posts.length, 3);
+});
+
+test('fetchPosts ignores a malformed or empty snapshot and still rejects', async () => {
+  for (const bad of [null, {}, [], 'x', [{ nope: 1 }]]) {
+    await assert.rejects(fetchPosts({ all: true, fetchFn: routed(bad), retryDelayMs: 0 }));
+  }
+  await assert.rejects(fetchPosts({ all: true, fetchFn: routed(snap(2), { snapshotOk: false }), retryDelayMs: 0 }));
+});
+
+test('fetchPosts never asks for the snapshot when WordPress answers', async () => {
+  const urls = [];
+  const fetchFn = async u => { urls.push(String(u)); return page(2); };
+  await fetchPosts({ all: true, fetchFn, retryDelayMs: 0 });
+  assert.ok(!urls.some(u => u.includes('/data/posts.json')));
+});
+
+test('fetchPosts prefers a stale browser copy over the snapshot', () => withStorage(async store => {
+  store.set('wp:list:all', JSON.stringify({ t: 1, v: [{ slug: 'cached', title: 'C' }] }));
+  const posts = await fetchPosts({ all: true, fetchFn: routed(snap(5)), retryDelayMs: 0 });
+  assert.equal(posts[0].slug, 'cached');
+}));
+
+test('fetchPostBySlug retries once, then returns the post from the snapshot when WordPress is unreachable', async () => {
+  const post = await fetchPostBySlug('snap-4', routed(snap(8)), { retryDelayMs: 0 });
+  assert.equal(post.slug, 'snap-4');
+  assert.ok(post.html.includes('Body 4'));
+});
+
+test('fetchPostBySlug does not claim "not found" when WordPress is unreachable and the snapshot lacks the slug', async () => {
+  await assert.rejects(fetchPostBySlug('brand-new-post', routed(snap(3)), { retryDelayMs: 0 }));
+});
+
+test('fetchPostBySlug still returns null when WordPress answers with no match', async () => {
+  const fetchFn = async () => ({ ok: true, json: async () => [] });
+  assert.equal(await fetchPostBySlug('nope', fetchFn, { retryDelayMs: 0 }), null);
 });
