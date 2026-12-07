@@ -34,7 +34,7 @@ test('renderPostCard renders an editorial post row with a mono DD MMM YY date', 
 
 test('renderPostCard links to the in-site post reader', () => {
   const html = renderPostCard(normalizePost(api));
-  assert.ok(html.includes('href="/writing/post.html?slug=weekly-waffle-19"'));
+  assert.ok(html.includes('href="/writing/weekly-waffle-19/"'));
 });
 
 test('renderSkeletonRows returns n post-row placeholders with shimmer skeletons', () => {

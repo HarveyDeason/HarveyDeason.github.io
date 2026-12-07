@@ -82,8 +82,25 @@ export function normalizePost(o){
 
 function fmtDate(iso){ try { return new Date(iso).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'2-digit'}); } catch { return ''; } }
 
+// Where an essay lives. Safe slugs have a generated static page; anything else
+// (a slug with an encoded character, say) falls back to the JS reader page.
+// The same rule as isSafeSlug in scripts/journal-render.mjs; tests/essay-links.test.js keeps them equal.
+export function essayHref(slug){
+  return typeof slug === 'string' && /^[a-z0-9-]+$/.test(slug)
+    ? `/writing/${slug}/`
+    : `/writing/post.html?slug=${encodeURIComponent(slug)}`;
+}
+
+// For the old reader page: the static page to go to, or null when the stored copy
+// has no publishable page for this slug (same rule the generator uses).
+export function redirectTarget(slug, list){
+  if(typeof slug !== 'string' || !/^[a-z0-9-]+$/.test(slug) || !Array.isArray(list)) return null;
+  const hit = list.find(p => p && p.slug === slug && typeof p.html === 'string' && p.html.trim());
+  return hit ? essayHref(slug) : null;
+}
+
 export function renderPostCard(p){
-  return `<a class="post" href="/writing/post.html?slug=${encodeURIComponent(p.slug)}">
+  return `<a class="post" href="${esc(essayHref(p.slug))}">
     <span class="date mono">${fmtDate(p.dateISO)}</span>
     <span class="t"><h3>${esc(p.title)}</h3><p>${esc(p.excerpt)}</p></span>
     <span class="a">→</span>

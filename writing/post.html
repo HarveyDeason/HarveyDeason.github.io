@@ -27,14 +27,23 @@
 
   <script type="module">
     import { mountLayout } from '/assets/js/layout.js';
-    import { fetchPostBySlug, mountSinglePost } from '/assets/js/wordpress.js';
+    import { fetchPostBySlug, mountSinglePost, redirectTarget } from '/assets/js/wordpress.js';
     import { initMotion } from '/assets/js/motion.js';
     import { initPalette } from '/assets/js/palette.js';
 
     mountLayout('writing');
     initPalette();
 
-    const slug = new URLSearchParams(location.search).get('slug');
+    const params = new URLSearchParams(location.search);
+    const slug = params.get('slug');
+
+    // Old links land here. If this essay has a generated page, go there (r=0, set
+    // by 404.html, means "that page does not exist yet": stay, so it cannot loop).
+    if (slug && params.get('r') !== '0') {
+      fetch('/data/posts.json').then(r => (r.ok ? r.json() : null))
+        .then(list => { const to = redirectTarget(slug, list); if (to) location.replace(to); })
+        .catch(() => {});
+    }
     fetchPostBySlug(slug).then(p => mountSinglePost('post', p),
       () => { document.getElementById('post').innerHTML =
         '<p class="sub">Unable to load this post. <a class="link-btn" href="https://harveydeason.wordpress.com/">Read on WordPress →</a></p>'; });

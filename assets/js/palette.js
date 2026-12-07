@@ -3,7 +3,7 @@
 // The dialog code below only runs in the browser, on init / open.
 
 import { loadTools } from './tools.js';
-import { fetchPosts } from './wordpress.js';
+import { fetchPosts, essayHref } from './wordpress.js';
 
 const CAP = 5;
 const GROUPS = ['instruments', 'journal', 'pages'];
@@ -43,12 +43,12 @@ function toolItem(t){
     href:`/tools/${t.slug}.html`,
   };
 }
-function postItem(p){
+export function postItem(p){
   return {
     group:'journal',
     title:p.title,
     keywords:p.excerpt || '',
-    href:`/writing/post.html?slug=${encodeURIComponent(p.slug)}`,
+    href:essayHref(p.slug),
   };
 }
 

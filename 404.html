@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Page not found — Harvey Deason</title>
+  <meta name="robots" content="noindex">
+  <script>(function(){try{var s=localStorage.getItem('hd-mode');var d=s==='dark'||s==='light'?s:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.mode=d;}catch(e){}})();</script>
+  <link rel="stylesheet" href="/assets/css/site.css">
+  <link rel="icon" href="/assets/img/seal.svg">
+  <script>
+    // A new essay is on WordPress before its page has been generated. Send an essay-shaped
+    // path to the JS reader (r=0 tells it not to bounce back here).
+    (function(){
+      var m = /^\/writing\/([a-z0-9-]+)\/?$/.exec(location.pathname);
+      if (m) location.replace('/writing/post.html?slug=' + m[1] + '&r=0');
+    })();
+  </script>
+</head>
+<body>
+  <header id="site-header"></header>
+  <main class="reading">
+    <h1 class="post-title">Page not found</h1>
+    <p class="sub">That address doesn't lead anywhere. <a class="link-btn" href="/">Home</a> · <a class="link-btn" href="/writing/">The Journal</a></p>
+  </main>
+  <footer id="site-footer"></footer>
+  <script type="module">
+    import { mountLayout } from '/assets/js/layout.js';
+    mountLayout('');
+  </script>
+</body>
+</html>
