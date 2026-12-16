@@ -269,7 +269,7 @@ Sheet mapping (k = 1000/denominator, metres to sheet mm):
   - A bold right-aligned text produces `setFont('helvetica','bold')`, `setFontSize(size)`, then `text(text,x,y,{align:'right'})`.
   - A filled rect without a line uses style `'F'`; with a line, `'FD'`.
   - `renderSheetPdf` with 40 connections calls `addPage` exactly once.
-  - One test loads the real vendored jsPDF in node (`createRequire(import.meta.url)('../assets/vendor/jspdf.umd.min.js')`). It checks that `renderSheetPdf(...).output()` contains `/MediaBox [0 0 1190.55 841.89]` (A3 landscape) and the text `NOT FOR CONSTRUCTION`. If the vendored build will not load in node, mark that one test `skip` with the reason, and report it.
+  - One test loads the real vendored jsPDF in node. Plain `require` does not work, because the package is `"type":"module"` and so returns an empty namespace. The controller checked that this works instead: read the file, wrap it as `(function(module,exports,require){…})` with `vm.runInThisContext`, call it with a fake `module`, and take `module.exports.jsPDF`. The test checks that `renderSheetPdf(...).output()` matches `/MediaBox \[0 0 1190\.5\d* 841\.8\d*\]/` (A3 landscape) and contains the text `NOT FOR CONSTRUCTION`. The controller also confirmed jsPDF writes `°` and `³` as themselves with helvetica.
   
   Commit: `feat(hydrosizer): vector PDF renderer for the drawing sheet`.
 - [ ] **Step 1: Route the export.** At the top of `exportReport`, when `#panel-drawings` is showing, call `exportDrawingPdf()` and return. The Pipe and Tank paths are untouched.
