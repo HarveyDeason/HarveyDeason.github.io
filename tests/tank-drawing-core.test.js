@@ -5,7 +5,8 @@ import {
   A3, STANDARD_SCALES, STAMP, FIXED_NOTE, DEFAULT_PROJECTION_MM, PULL_DEFAULT_ANGLES,
   normaliseAngle, planPoint, projectShell, faceHalfWidth, tagFor, sheetText,
   defaultModel, newConnection, restoreModel, validConnection, checkDrawing, drawingFileName,
-  pullFromTank, bands, ZONES, ANNOT, chooseScale, wrapText, buildSheet, viewFrames, viewPrims,
+  pullFromTank, bands, ZONES, ANNOT, PALETTE, chooseScale, scaleFits, annotFor, wrapText, buildSheet,
+  viewFrames, viewPrims,
 } from '../assets/js/tank-drawing-core.js';
 import { calcTank } from '../assets/js/hydro-core.js';
 
@@ -89,6 +90,8 @@ test('defaultModel', () => {
   assert.equal(m.title.revision, 'P01');
   assert.equal(m.title.drawingTitle, 'Tank general arrangement');
   assert.equal(m.title.date, TODAY);
+  assert.equal(m.scale, 'auto');
+  assert.equal(m.showVolumes, true);
 });
 
 test('newConnection defaults and unique ids', () => {
@@ -368,7 +371,7 @@ test('bands: height below TWL clamps to the shell', () => {
   approx(low[0].to, 0.5);
 });
 
-// ---- Task 4: sheet frame ----
+// ---- Task 4/5R: sheet frame, in the mock-up's look ----
 
 const estW = (t, size) => t.length * 0.55 * size * 0.3528;
 const conn = (over = {}) => ({ ...newConnection({ connections: [], tank: { height: 4 } }), ...over });
@@ -377,31 +380,101 @@ const texts = (sheet) => sheet.pages.flat().filter((p) => p.type === 'text');
 const inZone = (p, z) => (p.x ?? p.cx ?? p.x1) >= z.x - 1e-9 && (p.x ?? p.cx ?? p.x1) <= z.x + z.w + 1e-9
   && (p.y ?? p.cy ?? p.y1) >= z.y - 1e-9 && (p.y ?? p.cy ?? p.y1) <= z.y + z.h + 1e-9;
 
+// The approved mock-up's tank (docs/superpowers/specs/2026-12-16-hydrosizer-drawings-mockup.svg).
+function mockModel(over = {}) {
+  const input = {
+    tankDiameter: 5, workingVolume: 100, freeboard: 0.5,
+    outlet: { orientation: 'horizontal', dn: 200, datumHeight: 0.6, bellOd: null, flowMode: 'flow', flowLs: 47.12, velocity: 1.5 },
+    inlet: { invert: 6.4, dn: 300, flowLs: 40 },
+    overflow: { on: true, dn: 300, cd: 0.61 },
+  };
+  const r = calcTank(input);
+  assert.equal(r.ok, true);
+  const m = pullFromTank(input, r, null, '2026-12-16');
+  m.title = { ...m.title, projectName: 'Example STW storm tank', projectNumber: 'P-1234', drawnBy: 'H. Deason' };
+  [[0, 0], [1, 180], [2, 30]].forEach(([i, a]) => { m.connections[i].angle = a; m.connections[i].angleSet = true; });
+  const add = (o) => m.connections.push({ ...newConnection(m), ...o });
+  add({ service: 'Drain', dn: 150, height: 0.15, angle: 270 });
+  add({ service: 'Vent', dn: 100, height: m.tank.height - 0.25, angle: 45, notes: 'PN16 flange' });
+  add({ service: 'Sump drain', location: 'base', dn: 100, offset: 1.5, angle: 135, projection: 200 });
+  m.notes = 'GRP sectional tank, insulated. Access hatch and ladder on roof by supplier.';
+  return Object.assign(m, over);
+}
+
 test('chooseScale: fits every view; standard means the next one up does not fit', () => {
-  const a = 2 * ANNOT;
   for (const [D, H, base] of [[1, 1], [3, 4], [2, 12], [8, 3], [30, 10], [3, 4, true]]) {
     const conns = [conn({ dn: 150, projection: 150 })];
     if (base) conns.push(conn({ id: 'b', location: 'base', offset: 0, projection: 300 }));
     const m = mdl(D, H, conns);
-    const { denominator: den, standard } = chooseScale(m);
-    const plan = D * 1000 + 300, elH = H * 1000 + (base ? 300 : 0);
-    const fits = (d) => plan / d + a <= ZONES.PLAN.w && plan / d + a <= ZONES.PLAN.h
-      && plan / d + a <= ZONES.FRONT.w && plan / d + a <= ZONES.SIDE.w
-      && elH / d + a <= ZONES.FRONT.h && elH / d + a <= ZONES.SIDE.h;
-    assert.ok(fits(den), `${D}x${H} fits at 1:${den}`);
+    const { denominator: den, standard, fallback } = chooseScale(m);
+    assert.equal(fallback, false);
+    assert.ok(scaleFits(m, den), `${D}x${H} fits at 1:${den}`);
     if (standard) {
       assert.ok(STANDARD_SCALES.includes(den));
       const i = STANDARD_SCALES.indexOf(den);
-      if (i > 0) assert.ok(!fits(STANDARD_SCALES[i - 1]));
+      if (i > 0) assert.ok(!scaleFits(m, STANDARD_SCALES[i - 1]));
     } else {
-      assert.ok(Number.isInteger(den) && den > 200 && !fits(den - 1));
+      assert.ok(Number.isInteger(den) && den > 200 && !scaleFits(m, den - 1));
     }
   }
-  assert.deepEqual(chooseScale(mdl(3, 4)), { denominator: 50, standard: true });
+  assert.deepEqual(chooseScale(mdl(3, 4)), { denominator: 50, standard: true, fallback: false });
   const big = chooseScale(mdl(30, 10, [conn()]));
   assert.equal(big.standard, false);
   assert.ok(Number.isInteger(big.denominator));
-  assert.deepEqual(chooseScale(mdl(NaN, 4)), { denominator: 50, standard: true });
+  assert.deepEqual(chooseScale(mdl(NaN, 4)), { denominator: 50, standard: true, fallback: false });
+});
+
+test('scaleFits agrees with chooseScale: Auto is the smallest fitting standard scale', () => {
+  const models = [mockModel(), mdl(3, 4, [conn()]), mdl(1, 1), mdl(2, 12), mdl(8, 3),
+    mdl(3, 4, [conn({ location: 'base', projection: 400 })])];
+  for (const m of models) {
+    const fitting = STANDARD_SCALES.filter((d) => scaleFits(m, d));
+    const auto = chooseScale(m);
+    if (fitting.length) assert.equal(auto.denominator, Math.min(...fitting));
+    else assert.equal(auto.standard, false);
+    // once a scale fits, every smaller drawing scale (larger denominator) fits too
+    for (let i = 1; i < STANDARD_SCALES.length; i++) {
+      if (scaleFits(m, STANDARD_SCALES[i - 1])) assert.ok(scaleFits(m, STANDARD_SCALES[i]));
+    }
+    for (const d of STANDARD_SCALES) {
+      const c = chooseScale({ ...m, scale: d });
+      if (scaleFits(m, d)) assert.deepEqual(c, { denominator: d, standard: true, fallback: false });
+      else assert.equal(c.fallback, true);
+    }
+  }
+});
+
+test('mock-up tank: Auto picks 1:50; a chosen scale that fits wins; one that does not falls back', () => {
+  const m = mockModel();
+  assert.deepEqual(chooseScale(m), { denominator: 50, standard: true, fallback: false });
+  assert.ok(scaleFits(m, 50) && !scaleFits(m, 25));
+  const big = buildSheet({ ...m, scale: 20 });
+  assert.deepEqual(big.scale, { denominator: 50, standard: true, fallback: true });
+  assert.ok(big.issues.some((i) => i.kind === 'scaleFallback' && i.requested === 20 && i.ids.length === 0));
+  const small = buildSheet({ ...m, scale: 100 });
+  assert.deepEqual(small.scale, { denominator: 100, standard: true, fallback: false });
+  assert.ok(!small.issues.some((i) => i.kind === 'scaleFallback'));
+  assert.ok(texts(small).some((p) => p.text === '1:100 @ A3'));
+  assert.ok(!buildSheet(m).issues.some((i) => i.kind === 'scaleFallback'));
+});
+
+test('restoreModel: scale and showVolumes', () => {
+  const old = restoreModel(JSON.stringify({ tank: { diameter: 5, height: 7 } }), TODAY);
+  assert.equal(old.scale, 'auto');
+  assert.equal(old.showVolumes, true);
+  assert.equal(restoreModel(JSON.stringify({ scale: 25, showVolumes: false }), TODAY).scale, 25);
+  assert.equal(restoreModel(JSON.stringify({ scale: 25, showVolumes: false }), TODAY).showVolumes, false);
+  for (const bad of [33, '50', null, 0, -20, {}]) assert.equal(restoreModel(JSON.stringify({ scale: bad }), TODAY).scale, 'auto', String(bad));
+  assert.equal(restoreModel(JSON.stringify({ showVolumes: 'no' }), TODAY).showVolumes, true);
+  const m = mockModel({ scale: 100, showVolumes: false });
+  assert.deepEqual(restoreModel(JSON.stringify(m), TODAY), m);
+});
+
+test('pullFromTank keeps the scale and the volumes toggle on a re-pull', () => {
+  const first = mockModel({ scale: 100, showVolumes: false });
+  const again = pullFromTank(tankIn(), calcTank(tankIn()), first, TODAY);
+  assert.equal(again.scale, 100);
+  assert.equal(again.showVolumes, false);
 });
 
 test('wrapText: width respected, long words hard-broken, empty gives []', () => {
@@ -424,15 +497,32 @@ test('buildSheet: default model has frame, stamp, note, scale, schedule header',
   const t = texts(sh).map((x) => x.text);
   assert.ok(t.includes(STAMP));
   assert.ok(t.includes(FIXED_NOTE) || t.join(' ').includes(FIXED_NOTE));
-  assert.ok(t.some((x) => x.includes('SCALE 1:') && x.includes('@ A3')));
+  assert.ok(t.includes('SCALE') && t.includes('1:50 @ A3'));
   for (const v of ['Alpha WTW', 'P-123', 'AB', 'P01', '2026-12-16', 'Tank general arrangement']) {
     assert.ok(t.includes(v), v);
   }
-  for (const h of ['Tag', 'Service', 'DN', 'Location', 'Height / offset (mm)', 'Angle (°)', 'Projection (mm)', 'Notes', 'No connections']) {
+  for (const h of ['TAG', 'SERVICE', 'DN', 'LOC', 'HT / OFF', 'ANGLE', 'PROJ', 'NOTES', 'No connections']) {
     assert.ok(t.includes(h), h);
   }
   assert.ok(!/ytl|wessex|harvey|hydrosizer/i.test(t.join('|')));
   assert.ok(sh.pages[0].some((p) => p.type === 'rect' && p.x === 10 && p.y === 10 && p.w === 400 && p.h === 277));
+});
+
+test('title block: green stamp band, white bold stamp, the mock-up labels', () => {
+  const sh = buildSheet(mockModel());
+  const pg = sh.pages[0], T = ZONES.TITLE;
+  const band = pg.find((p) => p.type === 'rect' && p.fill === PALETTE.green && p.x === T.x && p.y === T.y && p.w === T.w);
+  assert.ok(band && band.h > 5);
+  const stamp = pg.find((p) => p.type === 'text' && p.text === STAMP);
+  assert.equal(stamp.color, PALETTE.white);
+  assert.equal(stamp.bold, true);
+  assert.ok(stamp.y > band.y && stamp.y < band.y + band.h);
+  const t = texts(sh).filter((p) => inZone(p, T)).map((p) => p.text);
+  for (const l of ['PROJECT', 'TITLE', 'PROJECT NO.', 'DRAWN', 'DATE', 'REV', 'SCALE', 'PROJECTION', 'Third angle', '1:50 @ A3']) {
+    assert.ok(t.includes(l), l);
+  }
+  const rev = pg.find((p) => p.type === 'text' && p.text === 'P01');
+  assert.equal(rev.color, PALETTE.green);
 });
 
 test('buildSheet: schedule rows, tags by position, whole-mm heights', () => {
@@ -443,17 +533,40 @@ test('buildSheet: schedule rows, tags by position, whole-mm heights', () => {
   const sch = texts(sh).filter((x) => inZone(x, ZONES.SCHEDULE)).map((x) => x.text);
   for (let i = 1; i <= 6; i++) assert.equal(sch.filter((x) => x === 'N' + i).length, 1);
   assert.equal(t.filter((x) => x === '1250').length, 6);
-  assert.ok(t.includes('22.5') && t.includes('135') && t.includes('150') && t.includes('Shell'));
+  assert.ok(t.includes('22.5°') && t.includes('135°') && t.includes('150') && t.includes('Shell'));
   assert.ok(!t.includes('No connections'));
   const base = buildSheet(mdl(3, 4, [conn({ location: 'base', offset: 0.5, angle: 90 })]));
   const bt = texts(base).map((x) => x.text);
   assert.ok(bt.includes('Base') && bt.includes('500'));
 });
 
+test('schedule and volumes tables: stone rules between rows, no cell grid, tag pills', () => {
+  const sh = buildSheet(mockModel());
+  const pg = sh.pages[0];
+  const S = ZONES.SCHEDULE, I = ZONES.INFO;
+  const inRect = (p, z) => p.x1 >= z.x && p.x1 <= z.x + z.w && p.y1 >= z.y && p.y1 <= z.y + z.h;
+  const sRules = pg.filter((p) => p.type === 'line' && p.stroke === PALETTE.rule && inRect(p, S) && p.y1 === p.y2);
+  assert.ok(sRules.length >= 6);
+  const iRules = pg.filter((p) => p.type === 'line' && p.stroke === PALETTE.rule && inRect(p, I) && p.y1 === p.y2 && p.y1 < 60);
+  assert.ok(iRules.length >= 4);
+  for (const z of [S, I]) {
+    // no vertical lines inside the tables and no outlined cell rectangles
+    assert.ok(!pg.some((p) => p.type === 'line' && p.x1 === p.x2 && p.x1 > z.x && p.x1 < z.x + z.w && p.y1 >= z.y && p.y1 < z.y + z.h));
+    assert.ok(!pg.some((p) => p.type === 'rect' && !p.rx && p.x > z.x && p.x < z.x + z.w && p.y >= z.y && p.y < z.y + z.h));
+  }
+  const pills = pg.filter((p) => p.type === 'rect' && p.rx > 0 && inZone(p, S));
+  assert.equal(pills.length, 6);
+  for (const p of pills) { assert.equal(p.stroke, PALETTE.green); assert.equal(p.fill, PALETTE.white); }
+  for (const p of pg.filter((q) => q.type === 'text' && inZone(q, S) && /^N\d$/.test(q.text))) {
+    assert.equal(p.color, PALETTE.green); assert.equal(p.bold, true);
+  }
+});
+
 test('buildSheet: invalid rows skipped, tag by list index', () => {
   const sh = buildSheet(mdl(3, 4, [conn({ id: 'a' }), conn({ id: 'b', dn: '' }), conn({ id: 'c' })]));
   const t = texts(sh).map((x) => x.text);
   assert.ok(t.includes('N1') && t.includes('N3') && !t.includes('N2'));
+  assert.ok(!t.some((x) => /^N2( |$)/.test(x)));
   assert.ok(sh.pages[0].every((p) => p.ref !== 'N2'));
   const none = buildSheet(mdl(3, 4, [conn({ dn: '' })]));
   assert.ok(texts(none).some((x) => x.text === 'No connections'));
@@ -469,7 +582,8 @@ test('buildSheet: pagination at 40 connections, one page at 12', () => {
   const p2 = sh.pages[1].filter((p) => p.type === 'text').map((x) => x.text);
   assert.ok(p2.includes(STAMP));
   assert.ok(p2.includes('Sheet 2 of 2') && sh.pages[0].some((p) => p.text === 'Sheet 1 of 2'));
-  assert.ok(p2.filter((x) => x === 'Tag').length === 1);
+  assert.ok(p2.filter((x) => x === 'TAG').length === 1);
+  assert.ok(p2.includes('CONNECTION SCHEDULE (CONTINUED)'));
 });
 
 test('buildSheet: volumes table only when pulled', () => {
@@ -482,7 +596,9 @@ test('buildSheet: volumes table only when pulled', () => {
     assert.ok(t.includes(b.name));
     assert.ok(t.includes(b.volume.toFixed(1)));
   }
-  assert.ok(t.includes('Volume (m³)') && t.includes('Depth (mm)'));
+  for (const h of ['VOLUMES', 'BAND', 'FROM', 'TO', 'DEPTH', 'm³', 'Gross to top of tank']) assert.ok(t.includes(h), h);
+  const total = bands(m.levels, m.tank).reduce((q, b) => q + b.volume, 0);
+  assert.ok(t.includes(total.toFixed(1)));
 });
 
 function allInside(sh) {
@@ -503,6 +619,8 @@ function allInside(sh) {
       assert.ok(inX(p.cx - p.r) && inX(p.cx + p.r) && inY(p.cy - p.r) && inY(p.cy + p.r));
     } else if (p.type === 'polyline') {
       assert.ok(p.pts.every(([x, y]) => inX(x) && inY(y)));
+    } else if (p.type === 'ellipse') {
+      assert.ok(inX(p.cx - p.rx) && inX(p.cx + p.rx) && inY(p.cy - p.ry) && inY(p.cy + p.ry));
     }
   }
 }
@@ -523,16 +641,18 @@ test('buildSheet: long text stays inside the border', () => {
   m.notes = 'long note words '.repeat(31).slice(0, 500);
   m.title.projectName = 'P'.repeat(80);
   m.title.drawingTitle = 'T'.repeat(120);
+  m.title.revision = 'R'.repeat(40);
   allInside(buildSheet(m));
   const sh = buildSheet({ ...m, notes: ('word '.repeat(50) + '\n').repeat(30) });
   allInside(sh);
 });
 
 test('buildSheet: every text is already sheetText', () => {
-  const m = mdl(3, 4, [conn({ service: 'Inlet \u2014 \u201Cmain\u201D \u2103', notes: '\u2192 ok' })]);
-  m.notes = 'Smart \u2019quotes\u2019';
+  const m = mdl(3, 4, [conn({ service: 'Inlet — “main” ℃', notes: '→ ok' })]);
+  m.notes = 'Smart ’quotes’';
   const sh = buildSheet(m);
   for (const p of texts(sh)) assert.equal(p.text, sheetText(p.text));
+  for (const p of texts(buildSheet(mockModel()))) assert.equal(p.text, sheetText(p.text));
 });
 
 test('title block third-angle symbol: horizontal-axis cone, tall side left, end view right', () => {
@@ -554,53 +674,6 @@ test('title block third-angle symbol: horizontal-axis cone, tall side left, end 
   approx(circles[0].cy, (a[1] + d[1]) / 2);
 });
 
-test('volumes table stays inside the INFO zone', () => {
-  const m = mdl(4, 5);
-  m.levels = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 3, controlling: 3.5 };
-  const I = ZONES.INFO;
-  const inI = (x, y) => x >= I.x && x <= I.x + I.w && y >= I.y && y <= I.y + I.h;
-  const prims = buildSheet(m).pages[0].filter((p) => p.x !== undefined || p.x1 !== undefined)
-    .filter((p) => (p.x ?? p.x1) >= I.x && (p.x ?? p.x1) < I.x + I.w && (p.y ?? p.y1) < I.y + I.h && (p.y ?? p.y1) >= I.y && p.type !== 'line' || (p.type === 'line' && p.x1 > I.x && p.x1 < I.x + I.w && p.y1 >= I.y && p.y1 < I.y + I.h));
-  assert.ok(prims.length > 10);
-  for (const p of prims) {
-    if (p.type === 'line') assert.ok(inI(p.x1, p.y1) && inI(p.x2, p.y2));
-    else if (p.type === 'rect') assert.ok(inI(p.x, p.y) && inI(p.x + p.w, p.y + p.h));
-    else if (p.type === 'text') {
-      const w = estW(p.text, p.size);
-      const [l, r] = p.align === 'center' ? [p.x - w / 2, p.x + w / 2] : [p.x, p.x + w];
-      assert.ok(inI(l, p.y) && inI(r, p.y), p.text);
-    }
-  }
-  const rect = prims.find((p) => p.type === 'rect');
-  const maxX = Math.max(...prims.filter((p) => p.type === 'line').map((p) => p.x1));
-  assert.ok(maxX <= rect.x + rect.w + 1e-9);
-});
-
-test('volumes table: last column is centred between its rule and the table edge', () => {
-  const m = mdl(4, 5);
-  m.levels = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 3, controlling: 3.5 };
-  const pg = buildSheet(m).pages[0];
-  const head = pg.find((p) => p.type === 'text' && p.text === 'Volume (m³)');
-  const rect = pg.find((p) => p.type === 'rect' && p.x > ZONES.INFO.x && p.x < ZONES.INFO.x + 10 && p.y < 40);
-  const rules = pg.filter((p) => p.type === 'line' && p.x1 === p.x2 && p.x1 > rect.x && p.x1 < rect.x + rect.w
-    && p.y1 === rect.y).map((p) => p.x1).sort((a, b) => a - b);
-  assert.equal(rules.length, 4);
-  approx(head.x, (rules[3] + rect.x + rect.w) / 2);
-  assert.ok(rect.x + rect.w <= ZONES.INFO.x + ZONES.INFO.w);
-});
-
-// ---- Task 5: the three views and the level bands ----
-
-const sixConns = () => [
-  conn({ id: 'a', height: 1.25, angle: 0, dn: 150 }),
-  conn({ id: 'b', height: 2.5, angle: 90, dn: 100 }),
-  conn({ id: 'c', height: 3, angle: 180, dn: 200 }),
-  conn({ id: 'd', height: 1, angle: 270, dn: 80 }),
-  conn({ id: 'e', height: 2, angle: 135, dn: 100 }),
-  conn({ id: 'f', location: 'base', offset: 0.5, angle: 45, dn: 100, projection: 200 }),
-];
-const pulled = (m) => { m.levels = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 3.6, controlling: 3.6 }; return m; };
-const tagText = (list, tag) => list.filter((p) => p.type === 'text' && p.text === tag);
 const ptsOf = (p) => {
   if (p.type === 'text') {
     const w = estW(p.text, p.size);
@@ -614,36 +687,91 @@ const ptsOf = (p) => {
   return p.pts;
 };
 
-test('viewFrames: shared centre and floor; views fit their zones with ANNOT', () => {
+test('volumes table and notes stay inside the INFO zone', () => {
+  const m = mdl(4, 5);
+  m.levels = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 3, controlling: 3.5 };
+  m.notes = 'long note words '.repeat(60);
+  const I = ZONES.INFO;
+  for (const model of [m, { ...m, showVolumes: false }, mockModel()]) {
+    const info = buildSheet(model).pages[0].filter((p) => {
+      if (p.type === 'line' && (p.x1 === I.x || p.y1 === ZONES.FRONT.y)) return false; // the zone rules
+      const [[x, y]] = ptsOf(p);
+      return x >= I.x && x < I.x + I.w && y >= I.y && y < I.y + I.h;
+    });
+    assert.ok(info.length > 10);
+    for (const p of info) for (const [x, y] of ptsOf(p)) {
+      assert.ok(x >= I.x && x <= I.x + I.w && y >= I.y && y <= I.y + I.h, `${p.type} ${p.text || ''} ${x},${y}`);
+    }
+  }
+});
+
+test('volumes table: numbers are right-aligned under their headings', () => {
+  const pg = buildSheet(mockModel()).pages[0];
+  const heads = {};
+  for (const h of ['FROM', 'TO', 'DEPTH', 'm³']) {
+    heads[h] = pg.find((p) => p.type === 'text' && p.text === h && p.y < 30);
+    assert.equal(heads[h].align, 'right');
+  }
+  const row = (txt) => pg.find((p) => p.type === 'text' && p.text === txt && p.y > 29 && p.y < 52 && p.x > ZONES.INFO.x);
+  approx(row('6700').x, heads.FROM.x); // Freeboard from
+  approx(row('7200').x, heads.TO.x);
+  approx(row('5093').x, heads.DEPTH.x);
+  approx(row('100.0').x, heads['m³'].x);
+  assert.ok(heads['m³'].x < ZONES.INFO.x + ZONES.INFO.w);
+});
+
+// ---- Task 5/5R: the three views and the level bands ----
+
+const sixConns = () => [
+  conn({ id: 'a', height: 1.25, angle: 0, dn: 150 }),
+  conn({ id: 'b', height: 2.5, angle: 90, dn: 100 }),
+  conn({ id: 'c', height: 3, angle: 180, dn: 200 }),
+  conn({ id: 'd', height: 1, angle: 270, dn: 80 }),
+  conn({ id: 'e', height: 2, angle: 135, dn: 100 }),
+  conn({ id: 'f', location: 'base', offset: 0.5, angle: 45, dn: 100, projection: 200 }),
+];
+const pulled = (m) => { m.levels = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 3.6, controlling: 3.6 }; return m; };
+const pillOf = (list, tag) => list.find((p) => p.type === 'rect' && p.rx > 0 && p.ref === tag);
+
+test('viewFrames: shared centre and floor; views fit their zones with their margins', () => {
   const m = mdl(3, 4, sixConns());
   const den = chooseScale(m).denominator, k = 1000 / den;
-  const fr = viewFrames(m, den);
+  const fr = viewFrames(m, den), A = annotFor(m, den);
   assert.equal(fr.plan.cx, fr.front.cx);
   assert.equal(fr.front.floorY, fr.side.floorY);
   const e = (3 / 2 + 0.15) * k;
-  assert.ok(fr.plan.cx - e >= ZONES.PLAN.x + ANNOT && fr.plan.cx + e <= ZONES.PLAN.x + ZONES.PLAN.w - ANNOT);
-  assert.ok(fr.plan.cy - e >= ZONES.PLAN.y + ANNOT - 1e-9 && fr.plan.cy + e <= ZONES.PLAN.y + ZONES.PLAN.h - ANNOT + 1e-9);
+  assert.ok(fr.plan.cx - e >= ZONES.PLAN.x + A.plan.left && fr.plan.cx + e <= ZONES.PLAN.x + ZONES.PLAN.w - A.plan.right);
+  assert.ok(fr.plan.cy - e >= ZONES.PLAN.y + A.plan.top - 1e-9 && fr.plan.cy + e <= ZONES.PLAN.y + ZONES.PLAN.h - A.plan.bottom + 1e-9);
   const top = fr.front.floorY - 4 * k, bottom = fr.front.floorY + 200 / den;
-  assert.ok(top >= ZONES.FRONT.y + ANNOT - 1e-9 && bottom <= ZONES.FRONT.y + ZONES.FRONT.h - ANNOT + 1e-9);
-  assert.ok(fr.side.cx - e >= ZONES.SIDE.x + ANNOT && fr.side.cx + e <= ZONES.SIDE.x + ZONES.SIDE.w - ANNOT);
+  assert.ok(top >= ZONES.FRONT.y + A.front.top - 1e-9 && bottom <= ZONES.FRONT.y + ZONES.FRONT.h - 8 + 1e-9);
+  assert.ok(fr.front.cx - 1.5 * k >= ZONES.FRONT.x + A.front.left && fr.front.cx + 1.5 * k <= ZONES.FRONT.x + ZONES.FRONT.w - A.front.right);
+  assert.ok(fr.side.cx - e >= ZONES.SIDE.x + A.side.left && fr.side.cx + e <= ZONES.SIDE.x + ZONES.SIDE.w - A.side.right);
+  // the front's bottom margin grows with the base projection
+  assert.equal(annotFor(mdl(3, 4), 50).front.bottom, 12);
+  approx(annotFor(mdl(3, 4, [conn({ location: 'base', projection: 600 })]), 50).front.bottom, 20);
+  assert.deepEqual(ANNOT.plan, { left: 5, right: 5, top: 5, bottom: 5 });
 });
 
-test('plan: tag bubbles by angle, datum arrow, cardinal labels, base circle', () => {
+test('plan: pills by angle, datum arrow, cardinal labels, base circle', () => {
   const m = mdl(3, 4, sixConns());
   const den = chooseScale(m).denominator, k = 1000 / den;
   const fr = viewFrames(m, den), { plan } = viewPrims(m, den);
-  const at = (tag) => plan.find((p) => p.type === 'circle' && p.ref === tag && p.r < 4 && p.dash === null);
-  assert.ok(at('N2').cx > fr.plan.cx);
-  assert.ok(at('N1').cy < fr.plan.cy);
-  assert.ok(at('N3').cy > fr.plan.cy);
-  assert.ok(at('N4').cx < fr.plan.cx);
+  const at = (tag) => { const p = pillOf(plan, tag); return { x: p.x + p.w / 2, y: p.y + p.h / 2 }; };
+  assert.ok(at('N2').x > fr.plan.cx);
+  assert.ok(at('N1').y < fr.plan.cy);
+  assert.ok(at('N3').y > fr.plan.cy);
+  assert.ok(at('N4').x < fr.plan.cx);
   const t = plan.filter((p) => p.type === 'text').map((p) => p.text);
-  for (const s of ['0°', '90°', '180°', '270°', '135°']) assert.ok(t.includes(s), s);
+  for (const s of ['0°', '90°', '180°', '270°', '135°', '45°', 'datum']) assert.ok(t.includes(s), s);
   const zero = plan.find((p) => p.type === 'text' && p.text === '0°' && p.bold);
   assert.ok(zero.y < fr.plan.cy - 1.5 * k);
+  assert.ok(zero.x > ZONES.PLAN.x + ZONES.PLAN.w - 30, 'datum arrow at the plan top-right');
+  assert.ok(plan.some((p) => p.type === 'polyline' && p.fill === PALETTE.green));
   const base = plan.find((p) => p.type === 'circle' && p.ref === 'N6' && p.dash !== null);
   const pp = planPoint(0.5, 45);
   approx(base.r, 100 / 2 / den); approx(base.cx, fr.plan.cx + pp.x * k); approx(base.cy, fr.plan.cy - pp.y * k);
+  const shell = plan.find((p) => p.type === 'circle' && p.ref === 'view-plan');
+  approx(shell.r, 1.5 * k); assert.equal(shell.fill, null);
 });
 
 test('front and side: dashes for the far half, ellipse widths, stub reach', () => {
@@ -655,75 +783,172 @@ test('front and side: dashes for the far half, ellipse widths, stub reach', () =
   assert.equal(ell(v.front, 'N3').dash, null);     // 180° is near
   approx(ell(v.front, 'N3').rx, 200 / 2 / den);
   approx(ell(v.front, 'N3').ry, 200 / 2 / den);
-  assert.equal(ell(v.front, 'N2').dash, null);     // 90° is the silhouette, edge-on
-  approx(ell(v.front, 'N2').rx, 0);
-  const reach = Math.max(...v.front.filter((p) => p.type === 'line' && p.ref === 'N2' && p.lw === 0.35).flatMap((p) => [p.x1, p.x2]));
-  approx(reach, fr.front.cx + (1.5 + 0.15) * k);
+  assert.equal(ell(v.front, 'N3').fill, PALETTE.white);
+  // 90° is on the silhouette, edge-on: a white stub box and a flange line, no face
+  assert.equal(ell(v.front, 'N2'), undefined);
+  const stub = v.front.find((p) => p.type === 'rect' && p.ref === 'N2' && !p.rx);
+  assert.equal(stub.fill, PALETTE.white);
+  approx(stub.x + stub.w, fr.front.cx + (1.5 + 0.15) * k);
   assert.ok(ell(v.side, 'N4').dash);               // 270° is far in the side view
   assert.equal(ell(v.side, 'N2').dash, null);      // 90° is near
   approx(ell(v.side, 'N2').rx, 100 / 2 / den);
   // base row: a stub below the floor of length projection / denominator
-  const stub = v.front.find((p) => p.type === 'line' && p.ref === 'N6' && p.x1 === p.x2 && p.y1 === fr.front.floorY);
-  approx(stub.y2 - stub.y1, 200 / den);
+  const bs = v.front.find((p) => p.type === 'rect' && p.ref === 'N6' && !p.rx);
+  approx(bs.y, fr.front.floorY); approx(bs.h, 200 / den);
 });
 
-test('every valid tag appears once per view zone; shell rows labelled with height', () => {
+test('tags: pills with green bold text; the front reads tag and height; one per view zone', () => {
   const m = mdl(3, 4, [...sixConns(), conn({ id: 'bad', dn: '' })]);
   const sh = buildSheet(m);
   for (const z of [ZONES.PLAN, ZONES.FRONT, ZONES.SIDE]) {
-    const t = texts(sh).filter((p) => inZone(p, z)).map((p) => p.text);
-    for (let i = 1; i <= 6; i++) assert.equal(t.filter((x) => x === 'N' + i).length, 1, 'N' + i);
-    assert.ok(!t.includes('N7'));
+    const t = texts(sh).filter((p) => inZone(p, z));
+    for (let i = 1; i <= 6; i++) {
+      const tags = t.filter((p) => new RegExp(`^N${i}( |$)`).test(p.text));
+      assert.equal(tags.length, 1, 'N' + i);
+      assert.equal(tags[0].color, PALETTE.green);
+      assert.equal(tags[0].bold, true);
+    }
+    assert.ok(!t.some((p) => /^N7/.test(p.text)));
+    const pills = sh.pages[0].filter((p) => p.type === 'rect' && p.rx > 0 && inZone(p, z));
+    assert.equal(pills.length, 6);
+    for (const p of pills) { assert.equal(p.stroke, PALETTE.green); assert.equal(p.fill, PALETTE.white); assert.ok(p.rx > 0); }
   }
   const ft = texts(sh).filter((p) => inZone(p, ZONES.FRONT)).map((p) => p.text);
-  assert.ok(ft.includes('+1250') && ft.includes('+3000'));
+  assert.ok(ft.includes('N1 +1250') && ft.includes('N3 +3000') && ft.includes('N6'));
+  const st = texts(sh).filter((p) => inZone(p, ZONES.SIDE)).map((p) => p.text);
+  assert.ok(st.includes('N1') && !st.some((x) => /\+/.test(x)));
 });
 
-test('levels: front only, chain lines, labels, tints; none when unpulled', () => {
-  const m = pulled(mdl(3, 4, sixConns()));
-  const den = chooseScale(m).denominator, k = 1000 / den;
-  const fr = viewFrames(m, den), v = viewPrims(m, den);
-  const lines = v.front.filter((p) => p.ref === 'level' && p.type === 'line');
-  assert.equal(lines.length, 3); // Outlet CL, MWL, TWL (controlling = TWL)
-  for (const l of lines) assert.deepEqual(l.dash, [6, 1, 1, 1]);
-  const lab = v.front.filter((p) => p.ref === 'level' && p.type === 'text').map((p) => p.text);
-  assert.deepEqual(lab.sort(), ['MWL +1000', 'Outlet CL +600', 'TWL +3600']);
-  approx(lines.find((l) => l.y1 === fr.front.floorY - 3.6 * k).y1, fr.front.floorY - 3.6 * k);
-  const tints = v.front.filter((p) => p.ref === 'band');
-  assert.equal(tints.filter((p) => p.type === 'rect').length, bands(m.levels, m.tank).length);
-  assert.ok(new Set(tints.filter((p) => p.type === 'rect').map((p) => p.fill)).size === bands(m.levels, m.tank).length);
-  // tints are beneath the shell outline
-  assert.ok(v.front.indexOf(tints[0]) < v.front.findIndex((p) => p.ref === 'view-front' && p.type === 'rect'));
-  for (const list of [v.side, v.plan]) {
-    assert.ok(!list.some((p) => p.ref === 'level' || p.ref === 'band'));
-    assert.ok(!list.some((p) => p.type === 'text' && /volume|Submergence|Ullage|Freeboard|MWL|TWL/.test(p.text)));
+test('tags: pills do not overlap one another or the inside dimensions in the mock-up views', () => {
+  const m = mockModel();
+  const v = viewPrims(m, 50);
+  for (const list of [v.front, v.side, v.plan]) {
+    const pills = list.filter((p) => p.type === 'rect' && p.rx > 0);
+    assert.equal(pills.length, 6);
+    for (let i = 0; i < pills.length; i++) for (let j = i + 1; j < pills.length; j++) {
+      const a = pills[i], b = pills[j];
+      assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.ref} ${b.ref}`);
+    }
   }
-  const plain = viewPrims(mdl(3, 4, sixConns()), den);
-  assert.ok(!plain.front.some((p) => p.ref === 'level' || p.ref === 'band'));
+  const dimText = v.front.filter((p) => p.type === 'text' && /^(Freeboard|Ullage|Working|Submergence|Dead) \d+$/.test(p.text));
+  assert.equal(dimText.length, 5);
+  for (const p of v.front.filter((q) => q.type === 'rect' && q.rx > 0)) {
+    for (const d of dimText) {
+      const [[x0], [x1]] = ptsOf(d);
+      const hit = x0 < p.x + p.w && x1 > p.x && d.y - 2 < p.y + p.h && d.y + 0.5 > p.y;
+      assert.ok(!hit, `${p.ref} sits on ${d.text}`);
+    }
+  }
 });
 
-test('levels: distinct controlling level gets its own line; levels at or past the top are skipped', () => {
+test('front view with volumes: water fills, TWL line, freeboard and ground hatch', () => {
+  const m = mockModel();
+  const den = 50, k = 1000 / den;
+  const fr = viewFrames(m, den), v = viewPrims(m, den);
+  const L = fr.front.cx - 2.5 * k, Rt = fr.front.cx + 2.5 * k, fl = fr.front.floorY, top = fl - m.tank.height * k;
+  const lv = m.levels;
+  const deep = v.front.find((p) => p.type === 'rect' && p.fill === PALETTE.waterDeep);
+  approx(deep.y + deep.h, fl); approx(deep.y, fl - lv.mwl * k); approx(deep.x, L); approx(deep.w, 5 * k);
+  const wet = v.front.find((p) => p.type === 'rect' && p.fill === PALETTE.water);
+  approx(wet.y + wet.h, fl - lv.mwl * k); approx(wet.y, fl - lv.twl * k);
+  const twl = v.front.find((p) => p.type === 'line' && p.stroke === PALETTE.green);
+  approx(twl.y1, fl - lv.twl * k); approx(twl.y2, twl.y1); approx(twl.x1, L); approx(twl.x2, Rt);
+  const ctrlY = fl - lv.controlling * k;
+  const fb = v.front.filter((p) => p.type === 'line' && p.stroke === PALETTE.hatch && p.y2 <= ctrlY + 1e-6 && p.y1 <= ctrlY + 1e-6);
+  assert.ok(fb.length > 10, 'freeboard hatch');
+  for (const p of fb) {
+    assert.ok(p.x1 >= L - 1e-9 && p.x1 <= Rt + 1e-9 && p.x2 >= L - 1e-9 && p.x2 <= Rt + 1e-9);
+    assert.ok(p.y1 >= top - 1e-9 && p.y2 >= top - 1e-9 && p.y1 <= ctrlY + 1e-6 && p.y2 <= ctrlY + 1e-6);
+  }
+  const ground = v.front.filter((p) => p.type === 'line' && p.stroke === PALETTE.hatch && p.y1 >= fl - 1e-9 && p.y2 >= fl - 1e-9);
+  assert.ok(ground.length > 10, 'ground hatch');
+  assert.ok(ground.every((p) => p.y1 <= fl + 4 + 1e-9 && p.y2 <= fl + 4 + 1e-9));
+  // the tank-tab hatch directions: freeboard "/" and ground "\"
+  assert.ok(fb.every((p) => (p.x2 - p.x1) * (p.y2 - p.y1) < 0));
+  assert.ok(ground.every((p) => (p.x2 - p.x1) * (p.y2 - p.y1) > 0));
+  // the controlling level is a dashed lead line across the shell
+  assert.ok(v.front.some((p) => p.type === 'line' && p.stroke === PALETTE.lead && Math.abs(p.y1 - ctrlY) < 1e-6 && p.dash));
+  // plan and side interiors get the faint tint
+  assert.equal(v.plan.find((p) => p.ref === 'view-plan' && p.type === 'circle').fill, PALETTE.waterFaint);
+  assert.equal(v.side.find((p) => p.ref === 'view-side' && p.type === 'rect').fill, PALETTE.waterFaint);
+  assert.ok(!v.side.some((p) => p.fill === PALETTE.water || p.fill === PALETTE.waterDeep));
+});
+
+test('front view: level column to the right of the shell, pushed apart; inside depth dims', () => {
+  const m = mockModel();
+  const fr = viewFrames(m, 50), v = viewPrims(m, 50);
+  const Rt = fr.front.cx + 2.5 * 20;
+  const col = ['+7200', '+6700', '+6386', '+1293', '+600'].map((s) => v.front.find((p) => p.type === 'text' && p.text === s));
+  col.forEach((p, i) => assert.ok(p, 'level text ' + i));
+  col.forEach((p) => assert.ok(p.x > Rt, p.text));
+  for (let i = 1; i < col.length; i++) assert.ok(col[i].y - col[i - 1].y >= 3, `${col[i].text} vs ${col[i - 1].text}`);
+  assert.equal(col[2].color, PALETTE.green);
+  const names = v.front.filter((p) => p.type === 'text' && p.ref === 'level' && !/^\+/.test(p.text)).map((p) => p.text);
+  assert.deepEqual(names, ['Top of tank', 'Controls: inlet', 'TWL', 'MWL', 'Outlet CL']);
+  const t = v.front.filter((p) => p.type === 'text').map((p) => p.text);
+  for (const s of ['Freeboard 500', 'Working 5093', '100.0 m³', 'Ullage 314', 'Submergence 693', 'Dead 600']) assert.ok(t.includes(s), s);
+  const fb = v.front.find((p) => p.text === 'Freeboard 500');
+  assert.ok(fb.x < fr.front.cx, 'inside, left');
+  // crowded levels are pushed to at least 3 mm apart
+  const crowd = mockModel();
+  crowd.levels = { ...crowd.levels, twl: 6.0, controlling: 6.01 };
+  const cv = viewPrims(crowd, 50).front.filter((p) => p.type === 'text' && /^\+\d+$/.test(p.text) && p.ref === 'level');
+  assert.equal(cv.length, 5);
+  for (let i = 1; i < cv.length; i++) assert.ok(cv[i].y - cv[i - 1].y >= 3);
+});
+
+test('show volumes off: no fills, no level column, no depth dims, no volumes table; back on restores them', () => {
+  const m = mockModel();
+  const off = { ...m, showVolumes: false };
+  const sh = buildSheet(off);
+  const prims = sh.pages.flat();
+  assert.ok(!prims.some((p) => p.fill === PALETTE.water || p.fill === PALETTE.waterDeep || p.fill === PALETTE.waterFaint));
+  const t = texts(sh).map((p) => p.text);
+  assert.ok(!t.includes('Dead volume') && !t.includes('+6386') && !t.includes('+7200') && !t.includes('VOLUMES'));
+  assert.ok(!t.some((x) => /^(Freeboard|Working|Ullage|Submergence|Dead) \d+$/.test(x)));
+  assert.ok(!prims.some((p) => p.ref === 'level' || p.ref === 'band'));
+  assert.ok(t.includes('NOTES') && t.includes('7200'), 'overall height dimension stays');
+  assert.deepEqual(off.levels, m.levels, 'levels are untouched');
+  const on = texts(buildSheet({ ...off, showVolumes: true })).map((p) => p.text);
+  assert.ok(on.includes('Dead volume') && on.includes('+6386') && on.includes('+7200'));
+  // a tank without levels never shows volumes either way
+  assert.ok(!texts(buildSheet(mdl(3, 4, sixConns()))).some((p) => p.text === 'VOLUMES'));
+  allInside(sh);
+});
+
+test('levels: levels at or past the top fold into the top row; zero levels are skipped', () => {
   const m = mdl(3, 4);
   m.levels = { datum: 0.6, datumLabel: 'Outlet inlet plane', mwl: 1, twl: 3, controlling: 3.5 };
-  const lab = viewPrims(m, 25).front.filter((p) => p.ref === 'level' && p.type === 'text').map((p) => p.text);
-  assert.ok(lab.includes('Outlet inlet plane +600') && lab.includes('Controlling level +3500'));
-  m.levels.controlling = 4;
-  const lab2 = viewPrims(m, 25).front.filter((p) => p.ref === 'level' && p.type === 'text').length;
-  assert.equal(lab2, 3);
+  const lab = (mm) => viewPrims(mm, 25).front.filter((p) => p.ref === 'level' && p.type === 'text' && !/^\+/.test(p.text)).map((p) => p.text);
+  assert.deepEqual(lab(m), ['Top of tank', 'Controlling level', 'TWL', 'MWL', 'Outlet inlet plane']);
+  assert.deepEqual(lab({ ...m, levels: { ...m.levels, controlling: 4 } }), ['Top of tank', 'TWL', 'MWL', 'Outlet inlet plane']);
+  assert.deepEqual(lab({ ...m, levels: { ...m.levels, datum: 0 } }), ['Top of tank', 'Controlling level', 'TWL', 'MWL']);
+  // the overflow soffit controlling is named as such
+  const o = mockModel();
+  const ov = o.connections.find((c) => c.pulled === 'overflow');
+  o.levels = { ...o.levels, controlling: ov.height + ov.dn / 2000 };
+  assert.ok(viewPrims(o, 50).front.some((p) => p.text === 'Controls: overflow'));
 });
 
-test('front dimensions: overall height and internal diameter', () => {
-  const t = viewPrims(mdl(3, 4.85, sixConns()), 50).front.filter((p) => p.type === 'text').map((p) => p.text);
-  assert.ok(t.includes('4850') && t.includes('ID 3000'));
-  const side = viewPrims(mdl(3, 4.85, sixConns()), 50).side.filter((p) => p.type === 'text').map((p) => p.text);
-  assert.ok(!side.includes('ID 3000') && !side.includes('4850'));
+test('front dimensions: overall height, diameter note under the view; side has neither', () => {
+  const v = viewPrims(mdl(3, 4.85, sixConns()), 50);
+  const t = v.front.filter((p) => p.type === 'text').map((p) => p.text);
+  assert.ok(t.includes('4850') && t.includes('Ø 3000 internal · levels in mm above floor'));
+  const side = v.side.filter((p) => p.type === 'text').map((p) => p.text);
+  assert.ok(!side.includes('4850') && !side.some((x) => x.startsWith('Ø')));
 });
 
-test('views: view titles, only for a valid tank, and all primitives stay in their zone', () => {
+test('views: titles with a green dot, only for a valid tank, and all primitives stay in their zone', () => {
   const m = pulled(mdl(3, 4, sixConns()));
   const sh = buildSheet(m);
   const t = texts(sh).map((p) => p.text);
-  for (const s of ['PLAN (ROOF OMITTED)', 'FRONT VIEW (FROM 180°)', 'SIDE VIEW (FROM 90°)']) assert.ok(t.includes(s), s);
+  for (const s of ['PLAN · ROOF OMITTED', 'FRONT · FROM 180°', 'SIDE · FROM 90°']) {
+    assert.ok(t.includes(s), s);
+    const title = texts(sh).find((p) => p.text === s);
+    assert.equal(title.bold, true); assert.ok(title.spacing > 0);
+    const dot = sh.pages[0].find((p) => p.type === 'circle' && p.fill === PALETTE.green && Math.abs(p.cy - (title.y - 0.8)) < 1e-9 && p.cx < title.x && title.x - p.cx < 4);
+    assert.ok(dot, 'dot for ' + s);
+  }
   const den = sh.scale.denominator, v = viewPrims(m, den);
   for (const [name, z] of [['plan', ZONES.PLAN], ['front', ZONES.FRONT], ['side', ZONES.SIDE]]) {
     for (const p of v[name]) {
@@ -737,6 +962,20 @@ test('views: view titles, only for a valid tank, and all primitives stay in thei
   allInside(sh);
   const bad = buildSheet(mdl(NaN, 4, sixConns()));
   assert.ok(!bad.pages[0].some((p) => /^view-/.test(p.ref || '') || /^N\d$/.test(p.ref || '')));
+});
+
+test('views: the mock-up tank at every scale stays in its zones and inside the border', () => {
+  const m = mockModel();
+  for (const scale of ['auto', 50, 100, 200]) {
+    const sh = buildSheet({ ...m, scale });
+    const v = viewPrims(m, sh.scale.denominator);
+    for (const [name, z] of [['plan', ZONES.PLAN], ['front', ZONES.FRONT], ['side', ZONES.SIDE]]) {
+      for (const p of v[name]) for (const [x, y] of ptsOf(p)) {
+        assert.ok(x >= z.x - 1e-9 && x <= z.x + z.w + 1e-9 && y >= z.y - 1e-9 && y <= z.y + z.h + 1e-9, `${scale} ${name} ${p.type} ${p.text || p.ref}`);
+      }
+    }
+    allInside(sh);
+  }
 });
 
 test('views: many connections and a non-standard scale stay finite and in zone', () => {

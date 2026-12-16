@@ -88,6 +88,8 @@ export function defaultModel(todayIso) {
     connections: [],
     levels: null,
     notes: '',
+    scale: 'auto',
+    showVolumes: true,
   };
 }
 
@@ -154,6 +156,8 @@ export function restoreModel(json, todayIso) {
     };
   }
   if (isStr(raw.notes)) m.notes = raw.notes;
+  if (raw.scale === 'auto' || (isNum(raw.scale) && STANDARD_SCALES.includes(raw.scale))) m.scale = raw.scale;
+  if (typeof raw.showVolumes === 'boolean') m.showVolumes = raw.showVolumes;
   return m;
 }
 
@@ -240,6 +244,8 @@ export function pullFromTank(tankInput, tankResult, existing, todayIso) {
     connections: [],
     levels: null,
     notes: base.notes,
+    scale: base.scale === undefined ? 'auto' : base.scale,
+    showVolumes: base.showVolumes !== false,
   };
   const old = (kind) => (existing ? existing.connections.find((c) => c.pulled === kind) : null) || null;
   const mk = (kind, location, dn, height) => {
@@ -304,21 +310,42 @@ export function bands(levels, tank) {
   return out;
 }
 
-// ---- Sheet frame: scale, zones, schedule, volumes, notes, title block, pages ----
+
+// ---- Sheet frame: palette, zones, scale, schedule, volumes, notes, title block, pages ----
+// Look: the approved mock-up (docs/superpowers/specs/2026-12-16-hydrosizer-drawings-mockup.svg),
+// which follows the Tank sizing tab's elevation. Colours are the site's light-mode tokens, fixed.
+//
+// Primitive extensions (renderers must honour them): optional `stroke` ('#rrggbb', default ink) on
+// every drawn primitive; `rx` on rect; `color` and `spacing` (letter spacing, mm) on text; `fill`
+// on ellipse too. `lw: 0` means "no outline" (a pure fill). Fills are solid hex, never opacity.
+
+export const PALETTE = {
+  ink: '#1c1917', muted: '#78716c', rule: '#e7e5e4', hatch: '#d6d3d1', lead: '#a8a29e',
+  green: '#1d3a2b', water: '#dbe0dd', waterDeep: '#bbc4bf', waterFaint: '#eef1ef', white: '#ffffff',
+};
+const C = PALETTE;
 
 export const ZONES = {
-  PLAN: { x: 10, y: 10, w: 145, h: 120 },
-  FRONT: { x: 10, y: 130, w: 145, h: 157 },
-  INFO: { x: 155, y: 10, w: 145, h: 120 },
-  SIDE: { x: 155, y: 130, w: 145, h: 157 },
-  SCHEDULE: { x: 300, y: 10, w: 110, h: 227 },
-  TITLE: { x: 300, y: 237, w: 110, h: 50 },
+  PLAN: { x: 10, y: 10, w: 160, h: 117 },
+  INFO: { x: 170, y: 10, w: 130, h: 117 },
+  FRONT: { x: 10, y: 127, w: 160, h: 160 },
+  SIDE: { x: 170, y: 127, w: 130, h: 160 },
+  SCHEDULE: { x: 300, y: 10, w: 110, h: 216 },
+  TITLE: { x: 300, y: 226, w: 110, h: 61 },
 };
-export const ANNOT = 18;
+// Annotation margins per view (sheet mm). The front and side bottom margin also grows with the
+// base projection: see annotFor().
+export const ANNOT = {
+  plan: { left: 5, right: 5, top: 5, bottom: 5 },
+  front: { left: 14, right: 42, top: 4, bottomMin: 12 },
+  side: { left: 8, right: 8, top: 4, bottomMin: 12 },
+};
 
 const PT_MM = 0.3528;
 const CHAR_EM = 0.55; // average glyph width in em; the estimate used for all layout
-const estWidth = (text, sizePt) => String(text).length * CHAR_EM * sizePt * PT_MM;
+const estWidth = (text, sizePt, spacing = 0) => String(text).length * (CHAR_EM * sizePt * PT_MM + spacing);
+const toPt = (mm) => mm / PT_MM;
+const capH = (pt) => pt * PT_MM * 0.72;
 
 /** Greedy word wrap using the average-glyph estimate; over-long words are hard-broken. */
 export function wrapText(s, sizePt, widthMm) {
@@ -369,114 +396,201 @@ function validRows(model) {
   return model.connections.filter((c) => validConnection(c).length === 0);
 }
 
-/** One scale for all views: the largest standard scale that fits, else the smallest whole denominator that does. */
-export function chooseScale(model) {
-  if (!validTank(model)) return { denominator: 50, standard: true };
+/** Largest projection (mm) of the valid shell rows and of the valid base rows. */
+function projections(model) {
   const rows = validRows(model);
-  const shellProj = Math.max(0, ...rows.filter((c) => c.location === 'shell').map((c) => c.projection));
-  const baseProj = Math.max(0, ...rows.filter((c) => c.location === 'base').map((c) => c.projection));
+  const max = (loc) => Math.max(0, ...rows.filter((c) => c.location === loc).map((c) => c.projection));
+  return { shell: max('shell'), base: max('base') };
+}
+
+/** Per-view annotation margins at a scale: the bottom grows with the base projection. */
+export function annotFor(model, denominator) {
+  const bp = projections(model).base / (num(denominator) || 1);
+  const bottom = Math.max(ANNOT.front.bottomMin, bp + 8);
+  return {
+    plan: { ...ANNOT.plan },
+    front: { left: ANNOT.front.left, right: ANNOT.front.right, top: ANNOT.front.top, bottom },
+    side: { left: ANNOT.side.left, right: ANNOT.side.right, top: ANNOT.side.top, bottom },
+  };
+}
+
+/** Shared x of the plan and front centres: the middle of the front's free band. */
+const frontCx = () => ZONES.FRONT.x + ANNOT.front.left
+  + (ZONES.FRONT.w - ANNOT.front.left - ANNOT.front.right) / 2;
+
+/** Do the three views fit their zones (with their annotation margins) at 1:denominator? */
+export function scaleFits(model, denominator) {
+  if (!validTank(model)) return true;
+  const den = num(denominator);
+  if (!(den > 0)) return false;
+  const eps = 1e-6;
+  const { shell } = projections(model);
   const D = model.tank.diameter * 1000, H = model.tank.height * 1000;
-  const plan = D + 2 * shellProj, elW = plan, elH = H + baseProj;
-  const a = 2 * ANNOT;
-  const planRoom = Math.min(ZONES.PLAN.w, ZONES.PLAN.h) - a;
-  const wRoom = Math.min(ZONES.FRONT.w, ZONES.SIDE.w) - a;
-  const hRoom = Math.min(ZONES.FRONT.h, ZONES.SIDE.h) - a;
-  const fits = (den) => plan / den <= planRoom && elW / den <= wRoom && elH / den <= hRoom;
-  for (const den of STANDARD_SCALES) if (fits(den)) return { denominator: den, standard: true };
-  let den = Math.max(STANDARD_SCALES[STANDARD_SCALES.length - 1] + 1,
-    Math.ceil(Math.max(plan / planRoom, elW / wRoom, elH / hRoom)));
-  while (!fits(den)) den++;
-  while (den - 1 > STANDARD_SCALES[STANDARD_SCALES.length - 1] && fits(den - 1)) den--;
-  return { denominator: den, standard: false };
+  const A = annotFor(model, den);
+  const Rs = D / 2 / den, E = (D / 2 + shell) / den; // shell radius, and radius with stubs, on the sheet
+  const cx = frontCx();
+  const planOk = E <= cx - (ZONES.PLAN.x + A.plan.left) + eps
+    && E <= ZONES.PLAN.x + ZONES.PLAN.w - A.plan.right - cx + eps
+    && 2 * E <= ZONES.PLAN.h - A.plan.top - A.plan.bottom + eps;
+  const frontOk = 2 * Rs <= ZONES.FRONT.w - A.front.left - A.front.right + eps
+    && H / den <= ZONES.FRONT.h - A.front.top - A.front.bottom + eps;
+  const sideOk = 2 * E <= ZONES.SIDE.w - A.side.left - A.side.right + eps
+    && H / den <= ZONES.SIDE.h - A.side.top - A.side.bottom + eps;
+  return planOk && frontOk && sideOk;
+}
+
+/**
+ * The scale in use. A chosen standard scale that fits wins; one that no longer fits falls back to
+ * Auto with fallback:true. Auto is the largest standard scale that fits (smallest denominator),
+ * else the smallest whole denominator that fits (standard:false).
+ */
+export function chooseScale(model) {
+  if (!validTank(model)) return { denominator: 50, standard: true, fallback: false };
+  const want = model.scale;
+  const requested = typeof want === 'number' && STANDARD_SCALES.includes(want);
+  if (requested && scaleFits(model, want)) return { denominator: want, standard: true, fallback: false };
+  const fallback = typeof want === 'number' && Number.isFinite(want) && want !== 'auto';
+  for (const den of STANDARD_SCALES) if (scaleFits(model, den)) return { denominator: den, standard: true, fallback };
+  let lo = STANDARD_SCALES[STANDARD_SCALES.length - 1], hi = lo + 1; // lo does not fit
+  while (!scaleFits(model, hi) && hi < 1e15) { lo = hi; hi *= 2; }
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (scaleFits(model, mid)) hi = mid; else lo = mid;
+  }
+  return { denominator: hi, standard: false, fallback };
 }
 
 // -- primitive helpers --
-const P_LW = { border: 0.7, rule: 0.35, thin: 0.15, cell: 0.25 };
-const pLine = (x1, y1, x2, y2, lw, dash = null) => ({ type: 'line', x1, y1, x2, y2, lw, dash });
-const pRect = (x, y, w, h, lw) => ({ type: 'rect', x, y, w, h, lw, dash: null, fill: null });
-const pText = (x, y, text, size, align = 'left', bold = false) =>
-  ({ type: 'text', x, y, text: sheetText(text), size, align, bold });
+const withStroke = (p, stroke) => { if (stroke) p.stroke = stroke; return p; };
+const pLine = (x1, y1, x2, y2, lw, dash = null, stroke) =>
+  withStroke({ type: 'line', x1, y1, x2, y2, lw, dash }, stroke);
+function pRect(x, y, w, h, lw, o = {}) {
+  const p = { type: 'rect', x, y, w, h, lw, dash: o.dash || null, fill: o.fill || null };
+  if (o.rx) p.rx = o.rx;
+  return withStroke(p, o.stroke);
+}
+function pText(x, y, text, size, align = 'left', bold = false, color, spacing) {
+  const p = { type: 'text', x, y, text: sheetText(text), size, align, bold };
+  if (color) p.color = color;
+  if (spacing) p.spacing = spacing;
+  return p;
+}
+const pDot = (cx, cy) => ({ type: 'circle', cx, cy, r: 0.9, lw: 0, dash: null, fill: C.green });
 const oneLine = (s) => sheetText(s).replace(/\s+/g, ' ').trim();
+const withRef = (p, ref) => (ref ? { ...p, ref } : p);
+
+// Text styles from the mock-up (sizes there are SVG px = mm).
+const S = {
+  t: { mm: 2.5 },
+  m: { mm: 2.2, color: C.muted },
+  h: { mm: 2.1, color: C.muted, bold: true, spacing: 0.25 },
+  v: { mm: 2.4, bold: true },
+};
+const sText = (x, y, text, st, align = 'left', over = {}) => {
+  const o = { ...st, ...over };
+  return pText(x, y, text, toPt(o.mm), align, !!o.bold, o.color, o.spacing);
+};
+/** Section heading: a green dot and spaced bold small caps. */
+function heading(out, x, y, label) {
+  out.push(pDot(x - 2.5, y - 0.8), sText(x, y, label, S.h));
+}
+
+/** Clipped hatch segments in absolute sheet coordinates. dir '/' (x+y=c) or '\' (x-y=c). */
+function hatchLines(x0, y0, x1, y1, pitch, dir, lw, stroke, ref) {
+  const out = [];
+  if (!(x1 - x0 > 1e-6) || !(y1 - y0 > 1e-6)) return out;
+  const step = pitch * Math.SQRT2;
+  const lo = dir === '/' ? x0 + y0 : x0 - y1, hi = dir === '/' ? x1 + y1 : x1 - y0;
+  for (let n = Math.ceil(lo / step + 1e-9); n * step < hi - 1e-9; n++) {
+    const c = n * step;
+    let a, b;
+    if (dir === '/') {
+      const xa = Math.max(x0, c - y1), xb = Math.min(x1, c - y0);
+      if (!(xb - xa > 1e-6)) continue;
+      a = [xa, c - xa]; b = [xb, c - xb];
+    } else {
+      const xa = Math.max(x0, c + y0), xb = Math.min(x1, c + y1);
+      if (!(xb - xa > 1e-6)) continue;
+      a = [xa, xa - c]; b = [xb, xb - c];
+    }
+    out.push(withRef(pLine(a[0], a[1], b[0], b[1], lw, null, stroke), ref));
+  }
+  return out;
+}
+
+const DASH_CL = [4, 1, 0.8, 1];
+const DASH_HID = [1.2, 0.8];
+const DASH_LEAD = [1, 0.7];
 
 // -- frame --
 function framePrims(pageNo) {
-  const { x, y, w, h } = ZONES.SCHEDULE;
-  const m = A3.margin;
-  const out = [pRect(m, m, A3.w - 2 * m, A3.h - 2 * m, P_LW.border)];
-  out.push(pLine(x, m, x, A3.h - m, P_LW.rule));
+  const m = A3.margin, x = ZONES.SCHEDULE.x;
+  const out = [pRect(m, m, A3.w - 2 * m, A3.h - 2 * m, 0.5)];
+  out.push(pLine(x, m, x, A3.h - m, 0.25, null, C.rule));
   if (pageNo === 0) {
-    out.push(pLine(ZONES.INFO.x, m, ZONES.INFO.x, A3.h - m, P_LW.rule));
-    out.push(pLine(m, ZONES.FRONT.y, x, ZONES.FRONT.y, P_LW.rule));
+    out.push(pLine(ZONES.INFO.x, m, ZONES.INFO.x, A3.h - m, 0.25, null, C.rule));
+    out.push(pLine(m, ZONES.FRONT.y, x, ZONES.FRONT.y, 0.25, null, C.rule));
   }
-  void y; void w; void h;
   return out;
 }
 
 // -- title block --
 function titleBlockPrims(model, scale, pageNo, pageCount) {
   const T = ZONES.TITLE, t = model.title || {};
-  const out = [pRect(T.x, T.y, T.w, T.h, P_LW.rule)];
-  const x0 = T.x, W = T.w;
-  let y = T.y;
-  // stamp, bold, full width
-  out.push(pText(x0 + W / 2, y + 4.2, STAMP, 7, 'center', true));
-  y += 6;
-  const hline = (yy) => out.push(pLine(x0, yy, x0 + W, yy, P_LW.cell));
-  const vline = (xx, y1, y2) => out.push(pLine(xx, y1, xx, y2, P_LW.cell));
-  const label = (x, yy, s) => out.push(pText(x + 1, yy + 2.6, s, 5));
-  const wide = (yy, h, lab, value) => {
-    hline(yy);
-    label(x0, yy, lab);
-    const f = fitLines(oneLine(value), W - 3, 2, [7, 6.5, 6, 5.5, 5]);
-    f.lines.forEach((ln, i) => out.push(pText(x0 + 1.5, yy + 6.2 + i * 3.1, ln, f.size)));
-    void h;
+  const x0 = T.x, y0 = T.y, W = T.w;
+  const out = [];
+  out.push(pRect(x0, y0, W, 9, 0, { fill: C.green }));
+  out.push(pText(x0 + W / 2, y0 + 5.6, STAMP, toPt(2.35), 'center', true, C.white, 0.15));
+  out.push(pLine(x0, y0, x0 + W, y0, 0.35));
+  const hr = (y) => out.push(pLine(x0, y, x0 + W, y, 0.25, null, C.rule));
+  const label = (x, y, s) => out.push(sText(x, y, s, S.h, 'left', { mm: 1.8 }));
+  const value = (x, y, text, width, sizesMm, over = {}) => {
+    const f = fitLines(oneLine(text), width, 1, sizesMm.map(toPt));
+    f.lines.forEach((ln) => out.push(pText(x, y, ln, f.size, 'left', !!over.bold, over.color)));
   };
-  const small = (x, w, yy, lab, value) => {
-    label(x, yy, lab);
-    const f = fitLines(oneLine(value), w - 2, 1, [7, 6.5, 6, 5.5, 5, 4.5]);
-    f.lines.forEach((ln) => out.push(pText(x + 1, yy + 7.4, ln, f.size)));
-  };
-  wide(y, 12, 'PROJECT', t.projectName);
-  y += 12;
-  wide(y, 12, 'TITLE', t.drawingTitle);
-  y += 12;
-  hline(y);
-  small(x0, 40, y, 'PROJECT NO.', t.projectNumber);
-  small(x0 + 40, 35, y, 'DRAWN BY', t.drawnBy);
-  small(x0 + 75, 35, y, 'DATE', t.date);
-  vline(x0 + 40, y, y + 10); vline(x0 + 75, y, y + 10);
-  y += 10;
-  hline(y);
-  small(x0, 20, y, 'REV', t.revision);
-  vline(x0 + 20, y, y + 10);
-  out.push(pText(x0 + 21.5, y + 4.8, `SCALE 1:${scale.denominator} @ A3`, 8, 'left', true));
-  if (pageCount > 1) out.push(pText(x0 + 21.5, y + 8.6, `Sheet ${pageNo + 1} of ${pageCount}`, 6));
-  vline(x0 + 65, y, y + 10);
-  // third-angle projection symbol: truncated cone, front view then end view
-  out.push(pText(x0 + 66.5, y + 5.8, 'THIRD ANGLE', 4.5));
-  // axis horizontal: tall side left, short side right, end view (from the small end) to the right
-  const ay = y + 5, tallH = 7, shortH = 3.4, tx = x0 + 80, sx = x0 + 86, ccx = x0 + 96;
-  out.push({ type: 'polyline', pts: [[tx, ay - tallH / 2], [sx, ay - shortH / 2], [sx, ay + shortH / 2], [tx, ay + tallH / 2]],
-    closed: true, lw: 0.25, dash: null, fill: null });
-  out.push({ type: 'circle', cx: ccx, cy: ay, r: tallH / 2, lw: 0.25, dash: null, fill: null });
-  out.push({ type: 'circle', cx: ccx, cy: ay, r: shortH / 2, lw: 0.25, dash: null, fill: null });
-  out.push(pLine(tx - 1.5, ay, ccx + tallH / 2 + 1.5, ay, 0.1, [2, 0.6, 0.4, 0.6]));
+  label(x0 + 4, y0 + 13.5, 'PROJECT');
+  value(x0 + 4, y0 + 17.4, t.projectName, W - 8, [2.9, 2.7, 2.5, 2.3, 2.1, 1.8], { bold: true });
+  hr(y0 + 20);
+  label(x0 + 4, y0 + 23.5, 'TITLE');
+  value(x0 + 4, y0 + 27.4, t.drawingTitle, W - 8, [2.7, 2.5, 2.3, 2.1, 1.8]);
+  hr(y0 + 30);
+  const small = [2.5, 2.3, 2.1, 1.9, 1.7];
+  label(x0 + 4, y0 + 33.5, 'PROJECT NO.'); value(x0 + 4, y0 + 37.2, t.projectNumber, 30, small);
+  label(x0 + 40, y0 + 33.5, 'DRAWN'); value(x0 + 40, y0 + 37.2, t.drawnBy, 30, small);
+  label(x0 + 76, y0 + 33.5, 'DATE'); value(x0 + 76, y0 + 37.2, t.date, 30, small);
+  hr(y0 + 40);
+  out.push(pLine(x0 + 36, y0 + 30, x0 + 36, y0 + T.h, 0.25, null, C.rule));
+  out.push(pLine(x0 + 72, y0 + 30, x0 + 72, y0 + T.h, 0.25, null, C.rule));
+  label(x0 + 4, y0 + 44, 'REV');
+  value(x0 + 4, y0 + 50, t.revision, 30, [4, 3.6, 3.2, 2.8, 2.4, 2], { bold: true, color: C.green });
+  label(x0 + 40, y0 + 44, 'SCALE');
+  out.push(sText(x0 + 40, y0 + 50, `1:${scale.denominator} @ A3`, S.v, 'left', { mm: 3.2 }));
+  if (pageCount > 1) out.push(sText(x0 + 40, y0 + 55.5, `Sheet ${pageNo + 1} of ${pageCount}`, S.m, 'left', { mm: 1.8 }));
+  label(x0 + 76, y0 + 44, 'PROJECTION');
+  // third-angle symbol: truncated cone (tall side left), then its end view
+  const ay = y0 + 51.5;
+  out.push({ type: 'polyline', pts: [[x0 + 78, ay - 4], [x0 + 86, ay - 2], [x0 + 86, ay + 2], [x0 + 78, ay + 4]],
+    closed: true, lw: 0.3, dash: null, fill: null });
+  out.push({ type: 'circle', cx: x0 + 97, cy: ay, r: 4, lw: 0.3, dash: null, fill: null });
+  out.push({ type: 'circle', cx: x0 + 97, cy: ay, r: 2, lw: 0.3, dash: null, fill: null });
+  out.push(pLine(x0 + 76, ay, x0 + 103, ay, 0.25, DASH_CL, C.hatch));
+  out.push(sText(x0 + 76, y0 + 59, 'Third angle', S.m, 'left', { mm: 1.8 }));
   return out;
 }
 
 // -- connection schedule --
-const COLS = [
-  { head: 'Tag', w: 8, align: 'left' },
-  { head: 'Service', w: 16, align: 'left' },
-  { head: 'DN', w: 8, align: 'center' },
-  { head: 'Location', w: 10, align: 'left' },
-  { head: 'Height / offset (mm)', w: 21, align: 'center' },
-  { head: 'Angle (°)', w: 10, align: 'center' },
-  { head: 'Projection (mm)', w: 16, align: 'center' },
-  { head: 'Notes', w: 21, align: 'left' },
+const SCH = { dotY: 18.3, headY: 25, ruleY: 26.5, rowTop: 27, rowMin: 6, maxLines: 6, noteRoom: 7 };
+const SCH_COLS = [
+  { head: 'TAG', x: 4.5 },
+  { head: 'SERVICE', x: 14, align: 'left', w: 21 },
+  { head: 'DN', x: 41, align: 'right', w: 5.5 },
+  { head: 'LOC', x: 44, align: 'left', w: 11 },
+  { head: 'HT / OFF', x: 65, align: 'right', w: 10 },
+  { head: 'ANGLE', x: 74, align: 'right', w: 8 },
+  { head: 'PROJ', x: 83, align: 'right', w: 9 },
+  { head: 'NOTES', x: 86, align: 'left', w: 20, muted: true },
 ];
-const HEAD_TOP = 17, HEAD_H = 5.5, ROWS_TOP = HEAD_TOP + HEAD_H, ROW_MIN = 5.5, ROW_MAX_LINES = 6;
-const SIZES = [7, 6.5, 6, 5.5];
+const SCH_SIZES = [2.3, 2.15, 2.0, 1.85].map(toPt);
 
 const fmtMm = (m) => String(Math.round(num(m) * 1000));
 const fmtAngle = (a) => String(Math.round(normaliseAngle(a) * 10) / 10);
@@ -485,19 +599,18 @@ function scheduleCells(c, index) {
   const base = c.location === 'base';
   return [
     tagFor(index), oneLine(c.service), String(Math.round(c.dn)), base ? 'Base' : 'Shell',
-    fmtMm(base ? c.offset : c.height), fmtAngle(c.angle), String(Math.round(c.projection)), oneLine(c.notes),
+    fmtMm(base ? c.offset : c.height), fmtAngle(c.angle) + '°', String(Math.round(c.projection)), oneLine(c.notes),
   ];
 }
 
 function layoutRow(cells, size) {
   const pitch = size * PT_MM * 1.2;
-  const fitted = cells.map((v, i) => wrapText(v, size, COLS[i].w - 1.6));
-  const lines = Math.max(1, ...fitted.map((l) => Math.min(l.length, ROW_MAX_LINES)));
-  const cut = fitted.map((l, i) => {
-    if (l.length <= ROW_MAX_LINES) return l;
-    return fitLines(cells[i], COLS[i].w - 1.6, ROW_MAX_LINES, [size]).lines;
-  });
-  return { cut, lines, pitch, h: Math.max(ROW_MIN, lines * pitch + 2.4) };
+  const cols = SCH_COLS.slice(1);
+  const fitted = cols.map((col, i) => wrapText(cells[i + 1], size, col.w - 0.6));
+  const lines = Math.max(1, ...fitted.map((l) => Math.min(l.length, SCH.maxLines)));
+  const cut = fitted.map((l, i) => (l.length <= SCH.maxLines ? l
+    : fitLines(cells[i + 1], cols[i].w - 0.6, SCH.maxLines, [size]).lines));
+  return { cut, lines, pitch, h: Math.max(SCH.rowMin, (lines - 1) * pitch + SCH.rowMin) };
 }
 
 function paginate(heights, capacity) {
@@ -513,117 +626,118 @@ function paginate(heights, capacity) {
 
 /** Schedule drawn into one primitive list per page. */
 function schedulePages(model) {
-  const capacity = ZONES.SCHEDULE.y + ZONES.SCHEDULE.h - 2 - ROWS_TOP;
+  const Z = ZONES.SCHEDULE;
+  const capacity = Z.y + Z.h - 2 - SCH.rowTop - SCH.noteRoom;
   const items = [];
   model.connections.forEach((c, i) => { if (validConnection(c).length === 0) items.push(scheduleCells(c, i)); });
-  let size = SIZES[0], laid = [], groups = [[]];
-  for (const s of SIZES) {
+  let size = SCH_SIZES[0], laid = [], groups = [[]];
+  for (const s of SCH_SIZES) {
     size = s;
     laid = items.map((cells) => layoutRow(cells, s));
     groups = paginate(laid.map((r) => r.h), capacity);
     if (groups.length === 1) break;
   }
-  const x0 = ZONES.SCHEDULE.x;
+  const x0 = Z.x;
   return groups.map((idxs, pageNo) => {
-    const out = [pText(x0 + 2, 14.2, pageNo ? 'CONNECTION SCHEDULE (CONTINUED)' : 'CONNECTION SCHEDULE', 8, 'left', true)];
-    const rowsH = idxs.length ? idxs.reduce((s, i) => s + laid[i].h, 0) : ROW_MIN;
-    const end = ROWS_TOP + rowsH;
-    out.push(pRect(x0, HEAD_TOP, ZONES.SCHEDULE.w, end - HEAD_TOP, P_LW.cell));
-    out.push(pLine(x0, ROWS_TOP, x0 + ZONES.SCHEDULE.w, ROWS_TOP, P_LW.cell));
-    let cx = x0;
-    COLS.forEach((col, i) => {
-      out.push(pText(cx + col.w / 2, HEAD_TOP + 3.9, col.head, 5, 'center', true));
-      cx += col.w;
-      if (i < COLS.length - 1) out.push(pLine(cx, HEAD_TOP, cx, end, P_LW.cell));
+    const out = [];
+    heading(out, x0 + 9.5, SCH.dotY + 0.8, pageNo ? 'CONNECTION SCHEDULE (CONTINUED)' : 'CONNECTION SCHEDULE');
+    SCH_COLS.forEach((col) => {
+      const hs = { mm: 1.8, spacing: 0.15 };
+      out.push(sText(x0 + col.x + (col.head === 'TAG' ? 0.5 : 0), SCH.headY, col.head, S.h, col.align || 'left', hs));
     });
+    out.push(pLine(x0 + 5, SCH.ruleY, x0 + Z.w - 4, SCH.ruleY, 0.3, null, C.hatch));
     if (!idxs.length) {
-      out.push(pText(x0 + 1.5, ROWS_TOP + 3.9, 'No connections', 7));
+      out.push(sText(x0 + 5, SCH.rowTop + 4.3, 'No connections', S.m));
       return out;
     }
-    let y = ROWS_TOP;
-    idxs.forEach((ri, k) => {
+    let y = SCH.rowTop;
+    const cap = size * PT_MM * 0.72;
+    idxs.forEach((ri) => {
       const r = laid[ri];
-      if (k > 0) out.push(pLine(x0, y, x0 + ZONES.SCHEDULE.w, y, P_LW.thin));
-      const cap = size * PT_MM * 0.72;
-      const block = (r.lines - 1) * r.pitch + cap;
-      let x = x0;
-      COLS.forEach((col, ci) => {
-        const y0 = y + (r.h - block) / 2 + cap;
+      const base = y + 3.2 + cap / 2;
+      // tag pill
+      out.push(pRect(x0 + 4.5, y + 1.4, 6.6, 3.4, 0.3, { fill: C.white, stroke: C.green, rx: 1.7 }));
+      out.push(pText(x0 + 7.8, y + 1.4 + 1.7 + capH(toPt(1.9)) / 2, items[ri][0], toPt(1.9), 'center', true, C.green));
+      SCH_COLS.slice(1).forEach((col, ci) => {
+        const sz = col.muted ? size * 0.93 : size;
         r.cut[ci].forEach((ln, li) => {
-          const tx = col.align === 'center' ? x + col.w / 2 : x + 0.8;
-          out.push(pText(tx, y0 + li * r.pitch, ln, size, col.align));
+          out.push(pText(x0 + col.x, base + li * r.pitch, ln, sz, col.align, false, col.muted ? C.muted : undefined));
         });
-        x += col.w;
       });
       y += r.h;
+      out.push(pLine(x0 + 5, y, x0 + Z.w - 4, y, 0.25, null, C.rule));
     });
+    out.push(sText(x0 + 5, y + 5, 'Heights to centreline above floor; base rows give offset from centre.', S.m, 'left', { mm: 1.9 }));
     return out;
   });
 }
 
 // -- INFO zone: volumes then notes --
-function infoPrims(model) {
+function infoPrims(model, vol) {
   const I = ZONES.INFO;
   const out = [];
-  let y = I.y + 4.5;
-  const x0 = I.x + 4, W = I.w - 8;
-  const bs = bands(model.levels, model.tank);
+  const x0 = I.x + 6, xr = I.x + I.w - 6;
+  let y = I.y + 9.1;
+  const bs = vol ? bands(model.levels, model.tank) : [];
   if (bs.length) {
-    out.push(pText(x0, y + 1.2, 'VOLUMES', 8, 'left', true));
-    const cols = [
-      { head: 'Band', w: 38, align: 'left' }, { head: 'From (mm)', w: 25, align: 'center' },
-      { head: 'To (mm)', w: 25, align: 'center' }, { head: 'Depth (mm)', w: 25, align: 'center' },
-      { head: 'Volume (m³)', w: 0, align: 'center' },
-    ];
-    cols[cols.length - 1].w = W - cols.slice(0, -1).reduce((q, c) => q + c.w, 0);
-    const top = y + 4, rh = 5.5;
-    const rows = bs.map((b) => [b.name, fmtMm(b.from), fmtMm(b.to), fmtMm(b.depth), b.volume.toFixed(1)]);
-    const end = top + rh * (rows.length + 1);
-    out.push(pRect(x0, top, W, end - top, P_LW.cell));
-    let cx = x0;
-    cols.forEach((c, i) => {
-      out.push(pText(c.align === 'center' ? cx + c.w / 2 : cx + 1, top + 3.8, c.head, 5.5, c.align, true));
-      cx += c.w;
-      if (i < cols.length - 1) out.push(pLine(cx, top, cx, end, P_LW.cell));
+    heading(out, x0, y, 'VOLUMES');
+    const hs = { mm: 1.9, spacing: 0.2 };
+    const cx = { from: x0 + 50, to: x0 + 68, depth: x0 + 87, vol: xr - 2 };
+    const hy = y + 5.9;
+    out.push(sText(x0, hy, 'BAND', S.h, 'left', hs), sText(cx.from, hy, 'FROM', S.h, 'right', hs),
+      sText(cx.to, hy, 'TO', S.h, 'right', hs), sText(cx.depth, hy, 'DEPTH', S.h, 'right', hs),
+      sText(cx.vol, hy, 'm³', S.h, 'right', hs));
+    out.push(pLine(x0, y + 7.4, xr, y + 7.4, 0.3, null, C.hatch));
+    const rows = bs.slice().reverse(); // top of the tank first, as the mock-up
+    const body = { mm: 2.4 };
+    let by = y + 11.4;
+    rows.forEach((b, i) => {
+      const work = b.name === 'Working volume';
+      const over = work ? { color: C.green, bold: true } : {};
+      out.push(sText(x0, by, b.name, S.t, 'left', { ...body, ...over }),
+        sText(cx.from, by, fmtMm(b.from), S.t, 'right', body), sText(cx.to, by, fmtMm(b.to), S.t, 'right', body),
+        sText(cx.depth, by, fmtMm(b.depth), S.t, 'right', body),
+        sText(cx.vol, by, b.volume.toFixed(1), S.t, 'right', { ...body, ...over }));
+      if (i < rows.length - 1) out.push(pLine(x0, by + 1.5, xr, by + 1.5, 0.25, null, C.rule));
+      by += 5;
     });
-    rows.forEach((r, ri) => {
-      const ry = top + rh * (ri + 1);
-      out.push(pLine(x0, ry, x0 + W, ry, ri === 0 ? P_LW.cell : P_LW.thin));
-      let rx = x0;
-      cols.forEach((c, ci) => {
-        out.push(pText(c.align === 'center' ? rx + c.w / 2 : rx + 1, ry + 3.8, r[ci], 7, c.align));
-        rx += c.w;
-      });
-    });
-    y = end + 6;
+    const last = by - 5;
+    out.push(pLine(x0, last + 1.8, xr, last + 1.8, 0.3, null, C.hatch));
+    const total = bs.reduce((q, b) => q + b.volume, 0);
+    out.push(sText(x0, last + 6, 'Gross to top of tank', S.v), sText(cx.vol, last + 6, total.toFixed(1), S.v, 'right'));
+    y = last + 6 + 12.6;
   }
-  out.push(pText(x0, y + 1.2, 'NOTES', 8, 'left', true));
-  const paras = [FIXED_NOTE, ...String(model.notes || '').split(/\r?\n/).map(oneLine).filter(Boolean)];
+  heading(out, x0, y, 'NOTES');
+  const paras = [{ t: FIXED_NOTE, mm: 2.2, color: C.muted },
+    ...String(model.notes || '').split(/\r?\n/).map(oneLine).filter(Boolean).map((t) => ({ t, mm: 2.5 }))];
   const bottom = I.y + I.h - 3;
-  const top = y + 5;
-  const wrapW = W * 0.8; // conservative: notes are mostly capitals
+  const first = y + 5.9;
+  const wrapW = (xr - x0) * 0.8; // conservative: the fixed note is capitals
   let chosen = null;
-  for (const size of [7, 6.5, 6, 5.5, 5]) {
-    const pitch = size * PT_MM * 1.25;
+  for (const f of [1, 0.92, 0.85, 0.78, 0.7]) {
     const lines = [];
-    paras.forEach((p, pi) => wrapText(p, size, wrapW).forEach((l, li) => lines.push({ l, gap: pi > 0 && li === 0 ? 1.5 : 0 })));
-    const height = lines.reduce((s, ln) => s + pitch + ln.gap, 0);
-    chosen = { size, pitch, lines };
-    if (top + height <= bottom) break;
+    paras.forEach((p, pi) => {
+      const size = toPt(p.mm * f), pitch = p.mm * f * 1.55;
+      wrapText(p.t, size, wrapW).forEach((l, li) => lines.push({ l, size, pitch, color: p.color, gap: pi > 0 && li === 0 ? 2 * f : 0 }));
+    });
+    chosen = lines;
+    const end = lines.reduce((q, ln, i) => q + ln.gap + (i ? lines[i - 1].pitch : 0), first);
+    if (end <= bottom) break;
   }
-  const { size, pitch } = chosen;
-  let lines = chosen.lines;
-  const fitsN = (n) => lines.slice(0, n).reduce((s, ln) => s + pitch + ln.gap, 0) + top <= bottom;
-  if (!fitsN(lines.length)) {
+  let lines = chosen;
+  const endAt = (n) => lines.slice(0, n).reduce((q, ln, i) => q + ln.gap + (i ? lines[i - 1].pitch : 0), first);
+  if (endAt(lines.length) > bottom) {
     let n = lines.length;
-    while (n > 1 && !fitsN(n)) n--;
+    while (n > 1 && endAt(n) > bottom) n--;
     lines = lines.slice(0, n);
-    const m = maxCharsFor(size, wrapW);
-    const last = lines[n - 1];
+    const last = lines[n - 1], m = maxCharsFor(last.size, wrapW);
     lines[n - 1] = { ...last, l: last.l.slice(0, Math.max(0, Math.min(last.l.length, m - 3))) + '...' };
   }
-  let ty = top + size * PT_MM * 0.8;
-  lines.forEach((ln) => { ty += ln.gap; out.push(pText(x0, ty, ln.l, size)); ty += pitch; });
+  let ty = first;
+  lines.forEach((ln, i) => {
+    ty += ln.gap + (i ? lines[i - 1].pitch : 0);
+    out.push(pText(x0, ty, ln.l, ln.size, 'left', false, ln.color));
+  });
   return out;
 }
 
@@ -633,39 +747,21 @@ function placeholderPrims() {
   return [pText(cx, cy, 'Enter the tank diameter and height', 9, 'center')];
 }
 
-// ---- The three views and the level bands ----
-
-const V_LW = { shell: 0.5, stub: 0.35, flange: 0.5, ground: 0.7, dim: 0.15, bubble: 0.25 };
-const DASH_FAR = [2, 1];
-const DASH_LEVEL = [6, 1, 1, 1];
-const BAND_FILL = {
-  'Dead volume': '#e2e2e2', Submergence: '#d3e4f4', 'Working volume': '#cfe9d6',
-  Ullage: '#f6ecc4', Freeboard: '#f4dcdc',
-};
-const RB = 2.6; // tag bubble radius, sheet mm
-const SMALL_PT = 5.5;
-const capH = (pt) => pt * PT_MM * 0.72;
-const withRef = (p, ref) => (ref ? { ...p, ref } : p);
+// ---- The three views and the level column ----
 
 /** Sheet-mm centres: plan {cx,cy}; front and side {cx,floorY} (shared floor line). */
 export function viewFrames(model, denominator) {
-  const k = 1000 / num(denominator || 1);
-  const rows = validRows(model);
-  const bp = Math.max(0, ...rows.filter((c) => c.location === 'base').map((c) => c.projection));
+  const den = num(denominator) || 1;
+  const k = 1000 / den;
   const H = num(model.tank && model.tank.height);
-  const room = ZONES.FRONT.h - 2 * ANNOT;
-  const block = H * k + bp / denominator;
-  const floorY = ZONES.FRONT.y + ANNOT + Math.max(0, (room - block) / 2) + H * k;
+  const A = annotFor(model, den).front;
+  const room = ZONES.FRONT.h - A.top - A.bottom;
+  const floorY = ZONES.FRONT.y + A.top + Math.max(0, (room - H * k) / 2) + H * k;
   return {
-    plan: { cx: ZONES.PLAN.x + ZONES.PLAN.w / 2, cy: ZONES.PLAN.y + ZONES.PLAN.h / 2 },
-    front: { cx: ZONES.FRONT.x + ZONES.FRONT.w / 2, floorY },
+    plan: { cx: frontCx(), cy: ZONES.PLAN.y + ZONES.PLAN.h / 2 },
+    front: { cx: frontCx(), floorY },
     side: { cx: ZONES.SIDE.x + ZONES.SIDE.w / 2, floorY },
   };
-}
-
-function bubblePrims(out, x, y, tag) {
-  out.push({ type: 'circle', cx: x, cy: y, r: RB, lw: V_LW.bubble, dash: null, fill: null, ref: tag });
-  out.push(withRef(pText(x, y + capH(SMALL_PT) / 2, tag, SMALL_PT, 'center'), tag));
 }
 
 function taggedRows(model) {
@@ -674,104 +770,204 @@ function taggedRows(model) {
   return rows;
 }
 
-function planPrims(model, den, fr, rows) {
+const PILL_H = 3.6;
+const pillWidth = (text) => Math.max(7, estWidth(text, toPt(2.1)) + 3);
+/** A tag pill centred at (cx, cy), its text in green. */
+function pillPrims(cx, cy, text, ref) {
+  const w = pillWidth(text);
+  return [
+    withRef(pRect(cx - w / 2, cy - PILL_H / 2, w, PILL_H, 0.3, { fill: C.white, stroke: C.green, rx: PILL_H / 2 }), ref),
+    withRef(pText(cx, cy + capH(toPt(2.1)) / 2, text, toPt(2.1), 'center', true, C.green), ref),
+  ];
+}
+const box = (x0, y0, x1, y1) => ({ x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1) });
+const boxHit = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+/**
+ * First candidate centre whose pill clears every obstacle and stays inside `within`; else the
+ * first candidate nudged inside. Returns {x, y, b} with b the pill's box.
+ */
+function placePill(w, cands, obs, within) {
+  const mk = (c) => ({ x: c.x, y: c.y, b: box(c.x - w / 2, c.y - PILL_H / 2, c.x + w / 2, c.y + PILL_H / 2) });
+  const inside = (b) => !within || (b.x0 >= within.x0 - 1e-9 && b.x1 <= within.x1 + 1e-9 && b.y0 >= within.y0 - 1e-9 && b.y1 <= within.y1 + 1e-9);
+  for (const c of cands) {
+    const m = mk(c);
+    if (inside(m.b) && !obs.some((o) => boxHit(m.b, o))) return m;
+  }
+  let { x, y } = cands[0];
+  if (within) {
+    if (within.x1 - within.x0 >= w) x = Math.min(Math.max(x, within.x0 + w / 2), within.x1 - w / 2);
+    if (within.y1 - within.y0 >= PILL_H) y = Math.min(Math.max(y, within.y0 + PILL_H / 2), within.y1 - PILL_H / 2);
+  }
+  return mk({ x, y });
+}
+const leadLine = (x1, y1, x2, y2, ref) => withRef(pLine(x1, y1, x2, y2, 0.2, null, C.lead), ref);
+
+/** The view title: green dot, spaced bold caps, on the zone's bottom line. */
+function viewTitle(out, x, y, label, ref) {
+  out.push(withRef(pDot(x, y - 0.8), ref), withRef(sText(x + 2.5, y, label, S.h), ref));
+}
+
+function planPrims(model, den, fr, rows, vol) {
   const k = 1000 / den, R = model.tank.diameter / 2, Rs = R * k;
   const { cx, cy } = fr.plan;
+  const Z = ZONES.PLAN;
   const out = [];
-  out.push({ type: 'circle', cx, cy, r: Rs, lw: V_LW.shell, dash: null, fill: null, ref: 'view-plan' });
-  out.push(pLine(cx - 2, cy, cx + 2, cy, V_LW.dim), pLine(cx, cy - 2, cx, cy + 2, V_LW.dim));
-  // 0/90/180/270 ticks inside the shell; 90/180/270 labelled inside, 0 by the datum arrow
-  for (const a of [0, 90, 180, 270]) {
-    const dx = Math.round(Math.sin(rad(a))), dy = -Math.round(Math.cos(rad(a)));
-    out.push(pLine(cx + dx * (Rs - 3), cy + dy * (Rs - 3), cx + dx * Rs, cy + dy * Rs, P_LW.rule));
-  }
-  const cap = capH(SMALL_PT);
-  out.push(pText(cx + Rs - 4.5, cy + cap / 2, '90°', SMALL_PT, 'right'));
-  out.push(pText(cx, cy + Rs - 4.5, '180°', SMALL_PT, 'center'));
-  out.push(pText(cx - Rs + 4.5, cy + cap / 2, '270°', SMALL_PT, 'left'));
-  // datum arrow marked 0°, above the circle at the top-left of the zone
-  const ax = ZONES.PLAN.x + 14, ay = ZONES.PLAN.y + 22;
-  out.push(pLine(ax, ay, ax, ay - 12, 0.35));
-  out.push({ type: 'polyline', pts: [[ax, ay - 14.5], [ax - 1.4, ay - 10.5], [ax + 1.4, ay - 10.5]], closed: true, lw: 0.2, dash: null, fill: '#000000' });
-  out.push(pText(ax, ay - 16.5, '0°', 6.5, 'center', true));
-  out.push(withRef(pText(ZONES.PLAN.x + 3, ZONES.PLAN.y + ZONES.PLAN.h - 3, 'PLAN (ROOF OMITTED)', 8, 'left', true), 'view-plan'));
+  const ext = Rs + 5;
+  out.push(pLine(cx, cy - ext, cx, cy + ext, 0.25, DASH_CL, C.hatch), pLine(cx - ext, cy, cx + ext, cy, 0.25, DASH_CL, C.hatch));
+  out.push({ type: 'circle', cx, cy, r: Rs, lw: 0.8, dash: null, fill: vol ? C.waterFaint : null, ref: 'view-plan' });
+
+  // datum arrow at the zone's top-right
+  const ax = Z.x + Z.w - 18;
+  out.push({ type: 'polyline', pts: [[ax, Z.y + 20], [ax - 2, Z.y + 24.5], [ax + 2, Z.y + 24.5]], closed: true, lw: 0, dash: null, fill: C.green });
+  out.push(pLine(ax, Z.y + 24.5, ax, Z.y + 32, 0.4, null, C.green));
+  out.push(sText(ax, Z.y + 18, '0°', S.v, 'center'), sText(ax, Z.y + 36, 'datum', S.m, 'center'));
+
+  // 90 / 180 / 270 labels beyond the centreline ends
+  const cap = capH(toPt(S.m.mm));
+  const wl = (s) => estWidth(s, toPt(S.m.mm));
+  out.push(sText(cx + Rs + 7, cy + cap / 2, '90°', S.m));
+  out.push(sText(Math.max(cx - Rs - 7, Z.x + 1 + wl('270°')), cy + cap / 2, '270°', S.m, 'right'));
+  out.push(sText(cx + 2, Math.min(cy + Rs + 5.5, Z.y + Z.h - 1), '180°', S.m));
 
   for (const { c, tag } of rows) {
     const t = rad(normaliseAngle(c.angle));
     const d = { x: Math.sin(t), y: -Math.cos(t) }, n = { x: Math.cos(t), y: Math.sin(t) };
-    const at = (s, o) => [cx + d.x * s + n.x * o, cy + d.y * s + n.y * o];
+    const cardinal = Math.abs(Math.round(normaliseAngle(c.angle) / 90) * 90 - normaliseAngle(c.angle)) < 1e-9;
+    const label = fmtAngle(c.angle) + '°';
+    const pw = pillWidth(tag), extN = (a, b) => Math.abs(n.x) * a + Math.abs(n.y) * b;
     const w = c.dn / 2 / den;
     if (c.location === 'shell') {
+      const at = (s, o) => [cx + d.x * s + n.x * o, cy + d.y * s + n.y * o];
       const s0 = w < Rs ? Math.sqrt(Rs * Rs - w * w) : 0;
       const e = Math.max((R + c.projection / 1000) * k, s0);
-      for (const o of [-w, w]) {
-        const [x1, y1] = at(s0, o), [x2, y2] = at(e, o);
-        out.push({ ...pLine(x1, y1, x2, y2, V_LW.stub), ref: tag });
+      if (e - s0 > 1e-6) {
+        out.push({ type: 'polyline', pts: [at(s0, -w), at(e, -w), at(e, w), at(s0, w)], closed: true, lw: 0.35, dash: null, fill: C.white, ref: tag });
       }
-      const [fx1, fy1] = at(e, -w * 1.3), [fx2, fy2] = at(e, w * 1.3);
-      out.push({ ...pLine(fx1, fy1, fx2, fy2, V_LW.flange), ref: tag });
-      const [lx1, ly1] = at(e, 0), [lx2, ly2] = at(e + 3, 0), [bx, by] = at(e + 3 + RB, 0);
-      out.push({ ...pLine(lx1, ly1, lx2, ly2, V_LW.dim), ref: tag });
-      bubblePrims(out, bx, by, tag);
-      const label = fmtAngle(c.angle) + '°';
-      const half = estWidth(label, SMALL_PT) / 2;
-      const s = e + 3 + 2 * RB + 1.4 + Math.abs(d.x) * half + Math.abs(d.y) * cap / 2;
-      const [tx, ty] = at(s, 0);
-      out.push(withRef(pText(tx, ty + cap / 2, label, SMALL_PT, 'center'), tag));
+      const [f1x, f1y] = at(e, -(w + 0.7)), [f2x, f2y] = at(e, w + 0.7);
+      out.push(withRef(pLine(f1x, f1y, f2x, f2y, 0.5), tag));
+      const off = w + 0.7 + 1.2;
+      const [px, py] = at(e, off + extN(pw / 2, PILL_H / 2));
+      const [sx, sy] = at(e, w + 0.7);
+      out.push(leadLine(sx, sy, px, py, tag), ...pillPrims(px, py, tag, tag));
+      if (!cardinal) {
+        const [lx, ly] = at(e, -(off + extN(wl(label) / 2, cap / 2)));
+        out.push(withRef(sText(lx, ly + cap / 2, label, S.m, 'center'), tag));
+      }
     } else {
       const p = planPoint(c.offset, c.angle);
       const px = cx + p.x * k, py = cy - p.y * k;
-      out.push({ type: 'circle', cx: px, cy: py, r: w, lw: V_LW.stub, dash: DASH_FAR, fill: null, ref: tag });
-      const bx = px + d.x * (w + 2.5 + RB), by = py + d.y * (w + 2.5 + RB);
-      out.push({ ...pLine(px + d.x * w, py + d.y * w, px + d.x * (w + 2.5), py + d.y * (w + 2.5), V_LW.dim), ref: tag });
-      bubblePrims(out, bx, by, tag);
+      out.push({ type: 'circle', cx: px, cy: py, r: w, lw: 0.3, dash: DASH_HID, fill: null, ref: tag });
+      const extD = (a, b) => Math.abs(d.x) * a + Math.abs(d.y) * b;
+      const reach = w + 2 + extD(pw / 2, PILL_H / 2);
+      out.push(leadLine(px + d.x * w, py + d.y * w, px + d.x * reach, py + d.y * reach, tag),
+        ...pillPrims(px + d.x * reach, py + d.y * reach, tag, tag));
+      if (!cardinal) {
+        const lr = w + 1.5 + extD(wl(label) / 2, cap / 2);
+        out.push(withRef(sText(px - d.x * lr, py - d.y * lr + cap / 2, label, S.m, 'center'), tag));
+      }
     }
   }
+  viewTitle(out, Z.x + 4, Z.y + Z.h - 1.5, 'PLAN · ROOF OMITTED', 'view-plan');
   return out;
 }
 
-function levelBoundaries(model) {
-  const lv = model.levels, H = model.tank.height;
-  if (!lv) return [];
-  const list = [[lv.datumLabel, lv.datum], ['MWL', lv.mwl], ['TWL', lv.twl], ['Controlling level', lv.controlling]];
-  const out = [];
-  for (const [name, v] of list) {
-    if (!(v > 1e-9 && v < H - 1e-9)) continue;
-    if (out.some((o) => Math.abs(o.v - v) <= 1e-9)) continue;
-    out.push({ name, v });
+function fmtLevel(m) { const v = Math.round(num(m) * 1000); return (v >= 0 ? '+' : '') + v; }
+
+/** Name of the level that controls (the highest of TWL, inlet soffit, overflow soffit). */
+function controlName(model) {
+  const lv = model.levels;
+  for (const c of model.connections) {
+    if ((c.pulled === 'inlet' || c.pulled === 'overflow') && validConnection(c).length === 0
+      && Math.abs(c.height + c.dn / 2000 - lv.controlling) < 1e-4) {
+      return c.pulled === 'inlet' ? 'Controls: inlet' : 'Controls: overflow';
+    }
   }
-  return out;
+  return 'Controlling level';
 }
 
-function elevationPrims(view, model, den, frames, rows) {
+/** The level column rows, top first: only levels inside the shell, one row per distinct value. */
+function levelRows(model) {
+  const lv = model.levels, H = model.tank.height;
+  const list = [{ name: 'Top of tank', v: H, solid: true, green: true }];
+  if (lv.controlling > lv.twl + 1e-9) list.push({ name: controlName(model), v: lv.controlling, solid: false, green: true });
+  list.push({ name: 'TWL', v: lv.twl, solid: true, green: true, valueGreen: true });
+  list.push({ name: 'MWL', v: lv.mwl, solid: false, green: false });
+  list.push({ name: lv.datumLabel, v: lv.datum, solid: false, green: false });
+  const out = [];
+  for (const r of list) {
+    if (!(r.v > 1e-9 && r.v <= H + 1e-9)) continue;
+    if (out.some((o) => Math.abs(o.v - r.v) <= 1e-9)) continue;
+    out.push(r);
+  }
+  return out.sort((a, b) => b.v - a.v);
+}
+
+const SHORT_BAND = { 'Dead volume': 'Dead', Submergence: 'Submergence', 'Working volume': 'Working', Ullage: 'Ullage', Freeboard: 'Freeboard' };
+
+function elevationPrims(view, model, den, frames, rows, vol) {
   const fr = frames[view];
-  const k = 1000 / den, R = model.tank.diameter / 2, H = model.tank.height;
   const front = view === 'front';
+  const k = 1000 / den, R = model.tank.diameter / 2, H = model.tank.height;
+  const Z = front ? ZONES.FRONT : ZONES.SIDE;
   const ref = 'view-' + view;
   const L = fr.cx - R * k, Rt = fr.cx + R * k, fl = fr.floorY, top = fl - H * k;
-  const cap = capH(SMALL_PT);
   const out = [];
+  const lv = vol ? model.levels : null;
+  const clampH = (v) => Math.min(Math.max(num(v), 0), H);
 
-  if (front && model.levels) {
-    for (const b of bands(model.levels, model.tank)) {
-      out.push({ type: 'rect', x: L, y: fl - b.to * k, w: 2 * R * k, h: b.depth * k, lw: 0.1, dash: null,
-        fill: BAND_FILL[b.name], ref: 'band' });
+  if (front && lv) {
+    const mwl = clampH(lv.mwl), twl = clampH(lv.twl), ctrl = clampH(lv.controlling);
+    if (mwl > 1e-9) out.push({ ...pRect(L, fl - mwl * k, 2 * R * k, mwl * k, 0, { fill: C.waterDeep }), ref: 'band' });
+    if (twl - mwl > 1e-9) out.push({ ...pRect(L, fl - twl * k, 2 * R * k, (twl - mwl) * k, 0, { fill: C.water }), ref: 'band' });
+    if (twl > 1e-9 && twl < H - 1e-9) out.push({ ...pLine(L, fl - twl * k, Rt, fl - twl * k, 0.45, null, C.green), ref: 'level' });
+    if (H - ctrl > 1e-9) {
+      out.push(...hatchLines(L, top, Rt, fl - ctrl * k, 2.2, '/', 0.45, C.hatch, 'band'));
+      if (ctrl > twl + 1e-9) out.push({ ...pLine(L, fl - ctrl * k, Rt, fl - ctrl * k, 0.25, DASH_LEAD, C.lead), ref: 'level' });
     }
   }
-  out.push({ type: 'rect', x: L, y: top, w: 2 * R * k, h: H * k, lw: V_LW.shell, dash: null, fill: null, ref });
-  out.push({ ...pLine(L - 4, fl, Rt + 4, fl, V_LW.ground), ref });
+  // ground
+  const gext = Math.min(10, Math.max(0, L - Z.x - 0.5));
+  out.push(...hatchLines(L - gext + 2, fl, Rt + gext - 2, fl + 4, 2.4, '\\', 0.35, C.hatch, ref));
+  out.push(withRef(pLine(L - gext, fl, Rt + gext, fl, 0.35), ref));
+  out.push(pLine(fr.cx, top - 4, fr.cx, fl + 7, 0.25, DASH_CL, C.hatch));
+  // shell
+  out.push({ ...pRect(L, top, 2 * R * k, H * k, 0.8, { fill: !front && lv ? C.waterFaint : null }), ref });
 
-  if (front && model.levels) {
+  // dimensions first (they are obstacles for the tag pills), appended after the pills
+  const dimOut = [], obs = [];
+  if (front) {
+    // overall height, outside left; the value sits in a gap of the dimension line
+    const dx = L - 8, mid = (top + fl) / 2, vh = capH(toPt(S.v.mm));
+    dimOut.push(pLine(dx, top, dx, mid - vh / 2 - 1.2, 0.2), pLine(dx, mid + vh / 2 + 1.2, dx, fl, 0.2));
+    dimOut.push(pLine(dx - 1.5, top, L - 2, top, 0.2), pLine(dx - 1.5, fl, dx + 1.5, fl, 0.2));
+    dimOut.push(sText(dx, mid + vh / 2, fmtMm(H), S.v, 'center'));
+  }
+  if (front && lv) {
+    // depth dimensions inside the tank, left
+    const dxi = L + 5;
+    const bcap = capH(toPt(S.m.mm));
     for (const b of bands(model.levels, model.tank)) {
-      if (b.depth * k >= 3.4) out.push(withRef(pText(L + 1.5, fl - (b.from + b.to) / 2 * k + capH(5) / 2, b.name, 5), 'band'));
-    }
-    for (const lvl of levelBoundaries(model)) {
-      const y = fl - lvl.v * k;
-      out.push({ ...pLine(L - 2, y, Rt, y, V_LW.dim, DASH_LEVEL), ref: 'level' });
-      out.push(withRef(pText(L - 3, y + cap / 2, `${lvl.name} ${fmtLevel(lvl.v)}`, SMALL_PT, 'right'), 'level'));
+      const yT = fl - b.to * k, yB = fl - b.from * k;
+      dimOut.push(pLine(dxi, yT, dxi, yB, 0.2), pLine(dxi - 1.5, yT, dxi + 1.5, yT, 0.2), pLine(dxi - 1.5, yB, dxi + 1.5, yB, 0.2));
+      obs.push(box(dxi - 1.7, yT, dxi + 1.7, yB));
+      if (b.depth * k < 3.4) continue;
+      const mid = (yT + yB) / 2, name = SHORT_BAND[b.name] || b.name;
+      const note = (y, text, st) => {
+        dimOut.push(sText(dxi + 2.5, y, text, st));
+        obs.push(box(dxi + 2.3, y - bcap - 0.4, dxi + 2.7 + estWidth(text, toPt(st.mm)), y + 0.5));
+      };
+      if (b.name === 'Working volume') {
+        const two = b.depth * k >= 8;
+        note(mid + (two ? 0.4 : bcap / 2), `${name} ${fmtMm(b.depth)}`, S.t);
+        if (two) note(mid + 3.8, `${b.volume.toFixed(1)} m³`, S.m);
+      } else {
+        note(mid + bcap / 2, `${name} ${fmtMm(b.depth)}`, S.m);
+      }
     }
   }
 
+  // connections
+  const placed = [];
   for (const { c, tag } of rows) {
     const r = c.dn / 2 / den;
     if (c.location === 'shell') {
@@ -779,55 +975,108 @@ function elevationPrims(view, model, den, frames, rows) {
       const xa = fr.cx + near.x * k;
       const xf = fr.cx + projectShell(view, R + c.projection / 1000, c.angle).x * k;
       const yC = fl - c.height * k;
-      const dash = near.side === 'far' ? DASH_FAR : null;
       const rx = faceHalfWidth(view, c.dn, c.angle) / den;
-      for (const y of [yC - r, yC + r]) out.push({ ...pLine(xa, y, xf, y, V_LW.stub, dash), ref: tag });
-      out.push({ type: 'ellipse', cx: xf, cy: yC, rx, ry: r, lw: V_LW.stub, dash, ref: tag });
-      const ok = (d) => { const bx = xf + d * (rx + 3 + RB); return Math.abs(bx - L) > RB + 0.5 && Math.abs(bx - Rt) > RB + 0.5; };
-      let dir = xf < fr.cx - 1e-6 ? -1 : 1;
-      if (!ok(dir) && ok(-dir)) dir = -dir;
-      const bx = xf + dir * (rx + 3 + RB);
-      out.push({ ...pLine(xf + dir * rx, yC, xf + dir * (rx + 3), yC, V_LW.dim), ref: tag });
-      bubblePrims(out, bx, yC, tag);
-      out.push(withRef(pText(bx + dir * (RB + 1), yC + cap / 2, fmtLevel(c.height), SMALL_PT, dir > 0 ? 'left' : 'right'), tag));
+      const len = Math.abs(xf - xa);
+      if (near.side === 'edge') {
+        if (len > 1e-6) out.push({ ...pRect(Math.min(xa, xf), yC - r, len, 2 * r, 0.35, { fill: C.white }), ref: tag });
+        out.push(withRef(pLine(xf, yC - r - 0.7, xf, yC + r + 0.7, 0.5), tag));
+      } else {
+        const hidden = near.side === 'far';
+        const dash = hidden ? DASH_HID : null, lw = hidden ? 0.3 : 0.35;
+        if (len > 1e-6) for (const y of [yC - r, yC + r]) out.push(withRef(pLine(xa, y, xf, y, lw, dash), tag));
+        const el = { type: 'ellipse', cx: xf, cy: yC, rx, ry: r, lw, dash, ref: tag };
+        if (!hidden) el.fill = C.white;
+        out.push(el);
+        if (!hidden && Math.abs(rx - r) < 1e-6) {
+          out.push({ type: 'ellipse', cx: xf, cy: yC, rx: r * 1.35, ry: r * 1.35, lw: 0.25, dash: null, ref: tag });
+        }
+      }
+      const reach = rx * 1.35 + 0.8;
+      obs.push(box(Math.min(xa, xf) - reach, yC - r - 0.8, Math.max(xa, xf) + reach, yC + r + 0.8));
+      placed.push({ c, tag, xa, yC, r, rx });
     } else {
       const p = planPoint(c.offset, c.angle);
       const x = fr.cx + (front ? p.x : p.y) * k;
       const len = c.projection / den;
-      for (const xx of [x - r, x + r]) out.push({ ...pLine(xx, fl, xx, fl + len, V_LW.stub), ref: tag });
-      out.push({ ...pLine(x - r * 1.3, fl + len, x + r * 1.3, fl + len, V_LW.flange), ref: tag });
-      out.push({ ...pLine(x, fl + len, x, fl + len + 3, V_LW.dim), ref: tag });
-      bubblePrims(out, x, fl + len + 3 + RB, tag);
+      if (len > 1e-6) out.push({ ...pRect(x - r, fl, 2 * r, len, 0.35, { fill: C.white }), ref: tag });
+      out.push(withRef(pLine(x - r - 0.6, fl + len, x + r + 0.6, fl + len, 0.5), tag));
+      obs.push(box(x - r - 0.8, fl, x + r + 0.8, fl + len + 0.8));
+      placed.push({ c, tag, x, len, r });
+    }
+  }
+
+  // tag pills: inside the shell, towards the centre and below the face where there is room;
+  // moved sideways or above when that would sit on a dimension, another stub or another pill
+  const pills = [];
+  const inShell = box(L + 0.8, top + 0.8, Rt - 0.8, fl - 0.8);
+  const belowFloor = box(Z.x + 1, fl, Z.x + Z.w - 1, fl + 20);
+  for (const it of placed) {
+    const { c, tag, r } = it;
+    if (c.location === 'shell') {
+      const text = front ? `${tag} ${fmtLevel(c.height)}` : tag;
+      const pw = pillWidth(text);
+      const s = it.xa - fr.cx > 1e-6 ? -1 : it.xa - fr.cx < -1e-6 ? 1 : -1;
+      const cands = [];
+      for (let j = 0; j < 3; j++) {
+        for (const sx of [s, -s]) {
+          for (const dy of [r + 3.2, -(r + 3.2), r + 7.4, -(r + 7.4)]) {
+            cands.push({ x: it.xa + sx * (it.rx + 1.5 + pw / 2 + j * (pw + 1.5)), y: it.yC + dy, sx, dy });
+          }
+        }
+      }
+      const m = placePill(pw, cands, obs, inShell);
+      const pick = cands.find((q) => q.x === m.x && q.y === m.y) || cands[0];
+      obs.push(m.b);
+      pills.push(leadLine(it.xa + pick.sx * it.rx * 0.7, it.yC + Math.sign(pick.dy) * r * 0.7, m.x, m.y, tag), ...pillPrims(m.x, m.y, text, tag));
+    } else {
+      const pw = pillWidth(tag);
+      const s = it.x - fr.cx > 1e-6 ? -1 : 1;
+      const cands = [];
+      for (let j = 0; j < 3; j++) for (const sx of [s, -s]) cands.push({ x: it.x + sx * (r + 3.8 + pw / 2 + j * (pw + 1.5)), y: fl + it.len + 3.2, sx });
+      const m = placePill(pw, cands, obs, belowFloor);
+      const pick = cands.find((q) => q.x === m.x) || cands[0];
+      obs.push(m.b);
+      pills.push(leadLine(it.x + pick.sx * r, fl + it.len + 1, m.x, m.y, tag), ...pillPrims(m.x, m.y, tag, tag));
+    }
+  }
+  out.push(...pills, ...dimOut);
+
+  if (front && lv) {
+    // level column, right
+    let prev = -Infinity;
+    for (const r of levelRows(model)) {
+      const y = fl - r.v * k;
+      const ly = Math.max(y + 0.9, prev + 5);
+      prev = ly;
+      const mk = r.green ? C.green : C.muted;
+      out.push({ type: 'polyline', pts: [[Rt, y], [Rt + 5, y], [Rt + 7, ly - 0.9]], closed: false, lw: 0.2, dash: r.solid ? null : DASH_LEAD, fill: null, stroke: C.lead, ref: 'level' });
+      out.push({ type: 'polyline', pts: [[Rt + 7.3, ly - 2.6], [Rt + 9.9, ly - 2.6], [Rt + 8.6, ly - 0.6]], closed: true, lw: 0, dash: null, fill: mk, ref: 'level' });
+      out.push(withRef(sText(Rt + 11, ly, fmtLevel(r.v), S.v, 'left', r.valueGreen ? { color: C.green } : {}), 'level'));
+      out.push(withRef(sText(Rt + 19.5, ly, r.name, S.m), 'level'));
     }
   }
 
   if (front) {
-    // internal diameter above the roof
-    const dy = top - 7;
-    out.push(pLine(L, dy, Rt, dy, V_LW.dim), pLine(L, top - 1, L, dy - 1.5, V_LW.dim), pLine(Rt, top - 1, Rt, dy - 1.5, V_LW.dim));
-    out.push(pLine(L, dy - 1.2, L, dy + 1.2, 0.35), pLine(Rt, dy - 1.2, Rt, dy + 1.2, 0.35));
-    out.push(pText(fr.cx, dy - 1.2, `ID ${fmtMm(model.tank.diameter)}`, 6.5, 'center'));
-    // overall height, right-hand side
-    const dx = ZONES.FRONT.x + ZONES.FRONT.w - 5;
-    out.push(pLine(dx, top, dx, fl, V_LW.dim), pLine(Rt + 4, top, dx + 1.5, top, V_LW.dim), pLine(Rt + 4, fl, dx + 1.5, fl, V_LW.dim));
-    out.push(pLine(dx - 1.2, top + 1.2, dx + 1.2, top - 1.2, 0.35), pLine(dx - 1.2, fl + 1.2, dx + 1.2, fl - 1.2, 0.35));
-    out.push(pText(dx - 1.5, (top + fl) / 2 + capH(6.5) / 2, fmtMm(H), 6.5, 'right'));
+    out.push(sText(L, Z.y + Z.h - 1.5, `Ø ${fmtMm(model.tank.diameter)} internal · levels in mm above floor`, S.m));
+    viewTitle(out, Z.x + Z.w - 31, Z.y + Z.h - 1.5, 'FRONT · FROM 180°', ref);
+  } else {
+    out.push(sText(L + 1, top - 2.2, '180°', S.m), sText(Rt - 1, top - 2.2, '0°', S.m, 'right'));
+    viewTitle(out, Z.x + 6, Z.y + Z.h - 1.5, 'SIDE · FROM 90°', ref);
   }
-  const zone = front ? ZONES.FRONT : ZONES.SIDE;
-  out.push(withRef(pText(fr.cx, zone.y + zone.h - 3, front ? 'FRONT VIEW (FROM 180°)' : 'SIDE VIEW (FROM 90°)', 8, 'center', true), ref));
   return out;
 }
 
-function fmtLevel(m) { const v = Math.round(num(m) * 1000); return (v >= 0 ? '+' : '') + v; }
+const showVolumes = (model) => !!(model.levels && model.showVolumes !== false);
 
 /** The three views as primitive lists, sheet mm. Only meaningful for a valid tank. */
 export function viewPrims(model, denominator) {
   const fr = viewFrames(model, denominator);
   const rows = taggedRows(model);
+  const vol = showVolumes(model);
   return {
-    plan: planPrims(model, denominator, fr, rows),
-    front: elevationPrims('front', model, denominator, fr, rows),
-    side: elevationPrims('side', model, denominator, fr, rows),
+    plan: planPrims(model, denominator, fr, rows, vol),
+    front: elevationPrims('front', model, denominator, fr, rows, vol),
+    side: elevationPrims('side', model, denominator, fr, rows, vol),
   };
 }
 
@@ -836,10 +1085,11 @@ export function buildSheet(model) {
   const scale = chooseScale(model);
   const sched = schedulePages(model);
   const pageCount = sched.length;
+  const vol = showVolumes(model);
   const pages = sched.map((schedule, pageNo) => {
     const prims = [...framePrims(pageNo), ...schedule];
     if (pageNo === 0) {
-      prims.push(...infoPrims(model));
+      prims.push(...infoPrims(model, vol));
       if (!validTank(model)) prims.push(...placeholderPrims());
       if (validTank(model)) {
         const v = viewPrims(model, scale.denominator);
@@ -849,5 +1099,7 @@ export function buildSheet(model) {
     prims.push(...titleBlockPrims(model, scale, pageNo, pageCount));
     return prims;
   });
-  return { pages, scale, issues: checkDrawing(model) };
+  const issues = checkDrawing(model);
+  if (scale.fallback) issues.push({ kind: 'scaleFallback', ids: [], requested: model.scale });
+  return { pages, scale, issues };
 }
