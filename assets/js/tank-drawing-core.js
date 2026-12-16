@@ -633,6 +633,204 @@ function placeholderPrims() {
   return [pText(cx, cy, 'Enter the tank diameter and height', 9, 'center')];
 }
 
+// ---- The three views and the level bands ----
+
+const V_LW = { shell: 0.5, stub: 0.35, flange: 0.5, ground: 0.7, dim: 0.15, bubble: 0.25 };
+const DASH_FAR = [2, 1];
+const DASH_LEVEL = [6, 1, 1, 1];
+const BAND_FILL = {
+  'Dead volume': '#e2e2e2', Submergence: '#d3e4f4', 'Working volume': '#cfe9d6',
+  Ullage: '#f6ecc4', Freeboard: '#f4dcdc',
+};
+const RB = 2.6; // tag bubble radius, sheet mm
+const SMALL_PT = 5.5;
+const capH = (pt) => pt * PT_MM * 0.72;
+const withRef = (p, ref) => (ref ? { ...p, ref } : p);
+
+/** Sheet-mm centres: plan {cx,cy}; front and side {cx,floorY} (shared floor line). */
+export function viewFrames(model, denominator) {
+  const k = 1000 / num(denominator || 1);
+  const rows = validRows(model);
+  const bp = Math.max(0, ...rows.filter((c) => c.location === 'base').map((c) => c.projection));
+  const H = num(model.tank && model.tank.height);
+  const room = ZONES.FRONT.h - 2 * ANNOT;
+  const block = H * k + bp / denominator;
+  const floorY = ZONES.FRONT.y + ANNOT + Math.max(0, (room - block) / 2) + H * k;
+  return {
+    plan: { cx: ZONES.PLAN.x + ZONES.PLAN.w / 2, cy: ZONES.PLAN.y + ZONES.PLAN.h / 2 },
+    front: { cx: ZONES.FRONT.x + ZONES.FRONT.w / 2, floorY },
+    side: { cx: ZONES.SIDE.x + ZONES.SIDE.w / 2, floorY },
+  };
+}
+
+function bubblePrims(out, x, y, tag) {
+  out.push({ type: 'circle', cx: x, cy: y, r: RB, lw: V_LW.bubble, dash: null, fill: null, ref: tag });
+  out.push(withRef(pText(x, y + capH(SMALL_PT) / 2, tag, SMALL_PT, 'center'), tag));
+}
+
+function taggedRows(model) {
+  const rows = [];
+  model.connections.forEach((c, i) => { if (validConnection(c).length === 0) rows.push({ c, tag: tagFor(i) }); });
+  return rows;
+}
+
+function planPrims(model, den, fr, rows) {
+  const k = 1000 / den, R = model.tank.diameter / 2, Rs = R * k;
+  const { cx, cy } = fr.plan;
+  const out = [];
+  out.push({ type: 'circle', cx, cy, r: Rs, lw: V_LW.shell, dash: null, fill: null, ref: 'view-plan' });
+  out.push(pLine(cx - 2, cy, cx + 2, cy, V_LW.dim), pLine(cx, cy - 2, cx, cy + 2, V_LW.dim));
+  // 0/90/180/270 ticks inside the shell; 90/180/270 labelled inside, 0 by the datum arrow
+  for (const a of [0, 90, 180, 270]) {
+    const dx = Math.round(Math.sin(rad(a))), dy = -Math.round(Math.cos(rad(a)));
+    out.push(pLine(cx + dx * (Rs - 3), cy + dy * (Rs - 3), cx + dx * Rs, cy + dy * Rs, P_LW.rule));
+  }
+  const cap = capH(SMALL_PT);
+  out.push(pText(cx + Rs - 4.5, cy + cap / 2, '90°', SMALL_PT, 'right'));
+  out.push(pText(cx, cy + Rs - 4.5, '180°', SMALL_PT, 'center'));
+  out.push(pText(cx - Rs + 4.5, cy + cap / 2, '270°', SMALL_PT, 'left'));
+  // datum arrow marked 0°, above the circle at the top-left of the zone
+  const ax = ZONES.PLAN.x + 14, ay = ZONES.PLAN.y + 22;
+  out.push(pLine(ax, ay, ax, ay - 12, 0.35));
+  out.push({ type: 'polyline', pts: [[ax, ay - 14.5], [ax - 1.4, ay - 10.5], [ax + 1.4, ay - 10.5]], closed: true, lw: 0.2, dash: null, fill: '#000000' });
+  out.push(pText(ax, ay - 16.5, '0°', 6.5, 'center', true));
+  out.push(withRef(pText(ZONES.PLAN.x + 3, ZONES.PLAN.y + ZONES.PLAN.h - 3, 'PLAN (ROOF OMITTED)', 8, 'left', true), 'view-plan'));
+
+  for (const { c, tag } of rows) {
+    const t = rad(normaliseAngle(c.angle));
+    const d = { x: Math.sin(t), y: -Math.cos(t) }, n = { x: Math.cos(t), y: Math.sin(t) };
+    const at = (s, o) => [cx + d.x * s + n.x * o, cy + d.y * s + n.y * o];
+    const w = c.dn / 2 / den;
+    if (c.location === 'shell') {
+      const s0 = w < Rs ? Math.sqrt(Rs * Rs - w * w) : 0;
+      const e = Math.max((R + c.projection / 1000) * k, s0);
+      for (const o of [-w, w]) {
+        const [x1, y1] = at(s0, o), [x2, y2] = at(e, o);
+        out.push({ ...pLine(x1, y1, x2, y2, V_LW.stub), ref: tag });
+      }
+      const [fx1, fy1] = at(e, -w * 1.3), [fx2, fy2] = at(e, w * 1.3);
+      out.push({ ...pLine(fx1, fy1, fx2, fy2, V_LW.flange), ref: tag });
+      const [lx1, ly1] = at(e, 0), [lx2, ly2] = at(e + 3, 0), [bx, by] = at(e + 3 + RB, 0);
+      out.push({ ...pLine(lx1, ly1, lx2, ly2, V_LW.dim), ref: tag });
+      bubblePrims(out, bx, by, tag);
+      const label = fmtAngle(c.angle) + '°';
+      const half = estWidth(label, SMALL_PT) / 2;
+      const s = e + 3 + 2 * RB + 1.4 + Math.abs(d.x) * half + Math.abs(d.y) * cap / 2;
+      const [tx, ty] = at(s, 0);
+      out.push(withRef(pText(tx, ty + cap / 2, label, SMALL_PT, 'center'), tag));
+    } else {
+      const p = planPoint(c.offset, c.angle);
+      const px = cx + p.x * k, py = cy - p.y * k;
+      out.push({ type: 'circle', cx: px, cy: py, r: w, lw: V_LW.stub, dash: DASH_FAR, fill: null, ref: tag });
+      const bx = px + d.x * (w + 2.5 + RB), by = py + d.y * (w + 2.5 + RB);
+      out.push({ ...pLine(px + d.x * w, py + d.y * w, px + d.x * (w + 2.5), py + d.y * (w + 2.5), V_LW.dim), ref: tag });
+      bubblePrims(out, bx, by, tag);
+    }
+  }
+  return out;
+}
+
+function levelBoundaries(model) {
+  const lv = model.levels, H = model.tank.height;
+  if (!lv) return [];
+  const list = [[lv.datumLabel, lv.datum], ['MWL', lv.mwl], ['TWL', lv.twl], ['Controlling level', lv.controlling]];
+  const out = [];
+  for (const [name, v] of list) {
+    if (!(v > 1e-9 && v < H - 1e-9)) continue;
+    if (out.some((o) => Math.abs(o.v - v) <= 1e-9)) continue;
+    out.push({ name, v });
+  }
+  return out;
+}
+
+function elevationPrims(view, model, den, frames, rows) {
+  const fr = frames[view];
+  const k = 1000 / den, R = model.tank.diameter / 2, H = model.tank.height;
+  const front = view === 'front';
+  const ref = 'view-' + view;
+  const L = fr.cx - R * k, Rt = fr.cx + R * k, fl = fr.floorY, top = fl - H * k;
+  const cap = capH(SMALL_PT);
+  const out = [];
+
+  if (front && model.levels) {
+    for (const b of bands(model.levels, model.tank)) {
+      out.push({ type: 'rect', x: L, y: fl - b.to * k, w: 2 * R * k, h: b.depth * k, lw: 0.1, dash: null,
+        fill: BAND_FILL[b.name], ref: 'band' });
+    }
+  }
+  out.push({ type: 'rect', x: L, y: top, w: 2 * R * k, h: H * k, lw: V_LW.shell, dash: null, fill: null, ref });
+  out.push({ ...pLine(L - 4, fl, Rt + 4, fl, V_LW.ground), ref });
+
+  if (front && model.levels) {
+    for (const b of bands(model.levels, model.tank)) {
+      if (b.depth * k >= 3.4) out.push(withRef(pText(L + 1.5, fl - (b.from + b.to) / 2 * k + capH(5) / 2, b.name, 5), 'band'));
+    }
+    for (const lvl of levelBoundaries(model)) {
+      const y = fl - lvl.v * k;
+      out.push({ ...pLine(L - 2, y, Rt, y, V_LW.dim, DASH_LEVEL), ref: 'level' });
+      out.push(withRef(pText(L - 3, y + cap / 2, `${lvl.name} ${fmtLevel(lvl.v)}`, SMALL_PT, 'right'), 'level'));
+    }
+  }
+
+  for (const { c, tag } of rows) {
+    const r = c.dn / 2 / den;
+    if (c.location === 'shell') {
+      const near = projectShell(view, R, c.angle);
+      const xa = fr.cx + near.x * k;
+      const xf = fr.cx + projectShell(view, R + c.projection / 1000, c.angle).x * k;
+      const yC = fl - c.height * k;
+      const dash = near.side === 'far' ? DASH_FAR : null;
+      const rx = faceHalfWidth(view, c.dn, c.angle) / den;
+      for (const y of [yC - r, yC + r]) out.push({ ...pLine(xa, y, xf, y, V_LW.stub, dash), ref: tag });
+      out.push({ type: 'ellipse', cx: xf, cy: yC, rx, ry: r, lw: V_LW.stub, dash, ref: tag });
+      const ok = (d) => { const bx = xf + d * (rx + 3 + RB); return Math.abs(bx - L) > RB + 0.5 && Math.abs(bx - Rt) > RB + 0.5; };
+      let dir = xf < fr.cx - 1e-6 ? -1 : 1;
+      if (!ok(dir) && ok(-dir)) dir = -dir;
+      const bx = xf + dir * (rx + 3 + RB);
+      out.push({ ...pLine(xf + dir * rx, yC, xf + dir * (rx + 3), yC, V_LW.dim), ref: tag });
+      bubblePrims(out, bx, yC, tag);
+      out.push(withRef(pText(bx + dir * (RB + 1), yC + cap / 2, fmtLevel(c.height), SMALL_PT, dir > 0 ? 'left' : 'right'), tag));
+    } else {
+      const p = planPoint(c.offset, c.angle);
+      const x = fr.cx + (front ? p.x : p.y) * k;
+      const len = c.projection / den;
+      for (const xx of [x - r, x + r]) out.push({ ...pLine(xx, fl, xx, fl + len, V_LW.stub), ref: tag });
+      out.push({ ...pLine(x - r * 1.3, fl + len, x + r * 1.3, fl + len, V_LW.flange), ref: tag });
+      out.push({ ...pLine(x, fl + len, x, fl + len + 3, V_LW.dim), ref: tag });
+      bubblePrims(out, x, fl + len + 3 + RB, tag);
+    }
+  }
+
+  if (front) {
+    // internal diameter above the roof
+    const dy = top - 7;
+    out.push(pLine(L, dy, Rt, dy, V_LW.dim), pLine(L, top - 1, L, dy - 1.5, V_LW.dim), pLine(Rt, top - 1, Rt, dy - 1.5, V_LW.dim));
+    out.push(pLine(L, dy - 1.2, L, dy + 1.2, 0.35), pLine(Rt, dy - 1.2, Rt, dy + 1.2, 0.35));
+    out.push(pText(fr.cx, dy - 1.2, `ID ${fmtMm(model.tank.diameter)}`, 6.5, 'center'));
+    // overall height, right-hand side
+    const dx = ZONES.FRONT.x + ZONES.FRONT.w - 5;
+    out.push(pLine(dx, top, dx, fl, V_LW.dim), pLine(Rt + 4, top, dx + 1.5, top, V_LW.dim), pLine(Rt + 4, fl, dx + 1.5, fl, V_LW.dim));
+    out.push(pLine(dx - 1.2, top + 1.2, dx + 1.2, top - 1.2, 0.35), pLine(dx - 1.2, fl + 1.2, dx + 1.2, fl - 1.2, 0.35));
+    out.push(pText(dx - 1.5, (top + fl) / 2 + capH(6.5) / 2, fmtMm(H), 6.5, 'right'));
+  }
+  const zone = front ? ZONES.FRONT : ZONES.SIDE;
+  out.push(withRef(pText(fr.cx, zone.y + zone.h - 3, front ? 'FRONT VIEW (FROM 180°)' : 'SIDE VIEW (FROM 90°)', 8, 'center', true), ref));
+  return out;
+}
+
+function fmtLevel(m) { const v = Math.round(num(m) * 1000); return (v >= 0 ? '+' : '') + v; }
+
+/** The three views as primitive lists, sheet mm. Only meaningful for a valid tank. */
+export function viewPrims(model, denominator) {
+  const fr = viewFrames(model, denominator);
+  const rows = taggedRows(model);
+  return {
+    plan: planPrims(model, denominator, fr, rows),
+    front: elevationPrims('front', model, denominator, fr, rows),
+    side: elevationPrims('side', model, denominator, fr, rows),
+  };
+}
+
 /** The A3 sheet: pages of primitives, the chosen scale and the drawing checks. */
 export function buildSheet(model) {
   const scale = chooseScale(model);
@@ -643,7 +841,10 @@ export function buildSheet(model) {
     if (pageNo === 0) {
       prims.push(...infoPrims(model));
       if (!validTank(model)) prims.push(...placeholderPrims());
-      // Task 5: viewsPrims(model, scale) goes here (plan, front, side).
+      if (validTank(model)) {
+        const v = viewPrims(model, scale.denominator);
+        prims.push(...v.plan, ...v.front, ...v.side);
+      }
     }
     prims.push(...titleBlockPrims(model, scale, pageNo, pageCount));
     return prims;

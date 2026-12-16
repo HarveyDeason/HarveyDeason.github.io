@@ -5,7 +5,7 @@ import {
   A3, STANDARD_SCALES, STAMP, FIXED_NOTE, DEFAULT_PROJECTION_MM, PULL_DEFAULT_ANGLES,
   normaliseAngle, planPoint, projectShell, faceHalfWidth, tagFor, sheetText,
   defaultModel, newConnection, restoreModel, validConnection, checkDrawing, drawingFileName,
-  pullFromTank, bands, ZONES, ANNOT, chooseScale, wrapText, buildSheet,
+  pullFromTank, bands, ZONES, ANNOT, chooseScale, wrapText, buildSheet, viewFrames, viewPrims,
 } from '../assets/js/tank-drawing-core.js';
 import { calcTank } from '../assets/js/hydro-core.js';
 
@@ -374,6 +374,8 @@ const estW = (t, size) => t.length * 0.55 * size * 0.3528;
 const conn = (over = {}) => ({ ...newConnection({ connections: [], tank: { height: 4 } }), ...over });
 const mdl = (D, H, conns = []) => ({ ...defaultModel('2026-12-16'), tank: { diameter: D, height: H }, connections: conns });
 const texts = (sheet) => sheet.pages.flat().filter((p) => p.type === 'text');
+const inZone = (p, z) => (p.x ?? p.cx ?? p.x1) >= z.x - 1e-9 && (p.x ?? p.cx ?? p.x1) <= z.x + z.w + 1e-9
+  && (p.y ?? p.cy ?? p.y1) >= z.y - 1e-9 && (p.y ?? p.cy ?? p.y1) <= z.y + z.h + 1e-9;
 
 test('chooseScale: fits every view; standard means the next one up does not fit', () => {
   const a = 2 * ANNOT;
@@ -438,7 +440,8 @@ test('buildSheet: schedule rows, tags by position, whole-mm heights', () => {
   for (let i = 0; i < 6; i++) conns.push(conn({ id: 'c' + i, service: 'S' + i, height: 1.25, angle: i === 1 ? 22.5 : 135 }));
   const sh = buildSheet(mdl(3, 4, conns));
   const t = texts(sh).map((x) => x.text);
-  for (let i = 1; i <= 6; i++) assert.equal(t.filter((x) => x === 'N' + i).length, 1);
+  const sch = texts(sh).filter((x) => inZone(x, ZONES.SCHEDULE)).map((x) => x.text);
+  for (let i = 1; i <= 6; i++) assert.equal(sch.filter((x) => x === 'N' + i).length, 1);
   assert.equal(t.filter((x) => x === '1250').length, 6);
   assert.ok(t.includes('22.5') && t.includes('135') && t.includes('150') && t.includes('Shell'));
   assert.ok(!t.includes('No connections'));
@@ -451,6 +454,7 @@ test('buildSheet: invalid rows skipped, tag by list index', () => {
   const sh = buildSheet(mdl(3, 4, [conn({ id: 'a' }), conn({ id: 'b', dn: '' }), conn({ id: 'c' })]));
   const t = texts(sh).map((x) => x.text);
   assert.ok(t.includes('N1') && t.includes('N3') && !t.includes('N2'));
+  assert.ok(sh.pages[0].every((p) => p.ref !== 'N2'));
   const none = buildSheet(mdl(3, 4, [conn({ dn: '' })]));
   assert.ok(texts(none).some((x) => x.text === 'No connections'));
 });
@@ -460,7 +464,7 @@ test('buildSheet: pagination at 40 connections, one page at 12', () => {
   assert.equal(buildSheet(mdl(3, 4, mk(12))).pages.length, 1);
   const sh = buildSheet(mdl(3, 4, mk(40)));
   assert.equal(sh.pages.length, 2);
-  const t = sh.pages.flat().filter((p) => p.type === 'text').map((x) => x.text);
+  const t = sh.pages.flat().filter((p) => p.type === 'text' && inZone(p, ZONES.SCHEDULE)).map((x) => x.text);
   for (let i = 1; i <= 40; i++) assert.equal(t.filter((x) => x === 'N' + i).length, 1, 'N' + i);
   const p2 = sh.pages[1].filter((p) => p.type === 'text').map((x) => x.text);
   assert.ok(p2.includes(STAMP));
@@ -583,4 +587,162 @@ test('volumes table: last column is centred between its rule and the table edge'
   assert.equal(rules.length, 4);
   approx(head.x, (rules[3] + rect.x + rect.w) / 2);
   assert.ok(rect.x + rect.w <= ZONES.INFO.x + ZONES.INFO.w);
+});
+
+// ---- Task 5: the three views and the level bands ----
+
+const sixConns = () => [
+  conn({ id: 'a', height: 1.25, angle: 0, dn: 150 }),
+  conn({ id: 'b', height: 2.5, angle: 90, dn: 100 }),
+  conn({ id: 'c', height: 3, angle: 180, dn: 200 }),
+  conn({ id: 'd', height: 1, angle: 270, dn: 80 }),
+  conn({ id: 'e', height: 2, angle: 135, dn: 100 }),
+  conn({ id: 'f', location: 'base', offset: 0.5, angle: 45, dn: 100, projection: 200 }),
+];
+const pulled = (m) => { m.levels = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 3.6, controlling: 3.6 }; return m; };
+const tagText = (list, tag) => list.filter((p) => p.type === 'text' && p.text === tag);
+const ptsOf = (p) => {
+  if (p.type === 'text') {
+    const w = estW(p.text, p.size);
+    const [a, b] = p.align === 'center' ? [p.x - w / 2, p.x + w / 2] : p.align === 'right' ? [p.x - w, p.x] : [p.x, p.x + w];
+    return [[a, p.y], [b, p.y]];
+  }
+  if (p.type === 'line') return [[p.x1, p.y1], [p.x2, p.y2]];
+  if (p.type === 'rect') return [[p.x, p.y], [p.x + p.w, p.y + p.h]];
+  if (p.type === 'circle') return [[p.cx - p.r, p.cy - p.r], [p.cx + p.r, p.cy + p.r]];
+  if (p.type === 'ellipse') return [[p.cx - p.rx, p.cy - p.ry], [p.cx + p.rx, p.cy + p.ry]];
+  return p.pts;
+};
+
+test('viewFrames: shared centre and floor; views fit their zones with ANNOT', () => {
+  const m = mdl(3, 4, sixConns());
+  const den = chooseScale(m).denominator, k = 1000 / den;
+  const fr = viewFrames(m, den);
+  assert.equal(fr.plan.cx, fr.front.cx);
+  assert.equal(fr.front.floorY, fr.side.floorY);
+  const e = (3 / 2 + 0.15) * k;
+  assert.ok(fr.plan.cx - e >= ZONES.PLAN.x + ANNOT && fr.plan.cx + e <= ZONES.PLAN.x + ZONES.PLAN.w - ANNOT);
+  assert.ok(fr.plan.cy - e >= ZONES.PLAN.y + ANNOT - 1e-9 && fr.plan.cy + e <= ZONES.PLAN.y + ZONES.PLAN.h - ANNOT + 1e-9);
+  const top = fr.front.floorY - 4 * k, bottom = fr.front.floorY + 200 / den;
+  assert.ok(top >= ZONES.FRONT.y + ANNOT - 1e-9 && bottom <= ZONES.FRONT.y + ZONES.FRONT.h - ANNOT + 1e-9);
+  assert.ok(fr.side.cx - e >= ZONES.SIDE.x + ANNOT && fr.side.cx + e <= ZONES.SIDE.x + ZONES.SIDE.w - ANNOT);
+});
+
+test('plan: tag bubbles by angle, datum arrow, cardinal labels, base circle', () => {
+  const m = mdl(3, 4, sixConns());
+  const den = chooseScale(m).denominator, k = 1000 / den;
+  const fr = viewFrames(m, den), { plan } = viewPrims(m, den);
+  const at = (tag) => plan.find((p) => p.type === 'circle' && p.ref === tag && p.r < 4 && p.dash === null);
+  assert.ok(at('N2').cx > fr.plan.cx);
+  assert.ok(at('N1').cy < fr.plan.cy);
+  assert.ok(at('N3').cy > fr.plan.cy);
+  assert.ok(at('N4').cx < fr.plan.cx);
+  const t = plan.filter((p) => p.type === 'text').map((p) => p.text);
+  for (const s of ['0°', '90°', '180°', '270°', '135°']) assert.ok(t.includes(s), s);
+  const zero = plan.find((p) => p.type === 'text' && p.text === '0°' && p.bold);
+  assert.ok(zero.y < fr.plan.cy - 1.5 * k);
+  const base = plan.find((p) => p.type === 'circle' && p.ref === 'N6' && p.dash !== null);
+  const pp = planPoint(0.5, 45);
+  approx(base.r, 100 / 2 / den); approx(base.cx, fr.plan.cx + pp.x * k); approx(base.cy, fr.plan.cy - pp.y * k);
+});
+
+test('front and side: dashes for the far half, ellipse widths, stub reach', () => {
+  const m = mdl(3, 4, sixConns());
+  const den = chooseScale(m).denominator, k = 1000 / den;
+  const fr = viewFrames(m, den), v = viewPrims(m, den);
+  const ell = (list, tag) => list.find((p) => p.type === 'ellipse' && p.ref === tag);
+  assert.ok(ell(v.front, 'N1').dash);              // 0° is far in the front view
+  assert.equal(ell(v.front, 'N3').dash, null);     // 180° is near
+  approx(ell(v.front, 'N3').rx, 200 / 2 / den);
+  approx(ell(v.front, 'N3').ry, 200 / 2 / den);
+  assert.equal(ell(v.front, 'N2').dash, null);     // 90° is the silhouette, edge-on
+  approx(ell(v.front, 'N2').rx, 0);
+  const reach = Math.max(...v.front.filter((p) => p.type === 'line' && p.ref === 'N2' && p.lw === 0.35).flatMap((p) => [p.x1, p.x2]));
+  approx(reach, fr.front.cx + (1.5 + 0.15) * k);
+  assert.ok(ell(v.side, 'N4').dash);               // 270° is far in the side view
+  assert.equal(ell(v.side, 'N2').dash, null);      // 90° is near
+  approx(ell(v.side, 'N2').rx, 100 / 2 / den);
+  // base row: a stub below the floor of length projection / denominator
+  const stub = v.front.find((p) => p.type === 'line' && p.ref === 'N6' && p.x1 === p.x2 && p.y1 === fr.front.floorY);
+  approx(stub.y2 - stub.y1, 200 / den);
+});
+
+test('every valid tag appears once per view zone; shell rows labelled with height', () => {
+  const m = mdl(3, 4, [...sixConns(), conn({ id: 'bad', dn: '' })]);
+  const sh = buildSheet(m);
+  for (const z of [ZONES.PLAN, ZONES.FRONT, ZONES.SIDE]) {
+    const t = texts(sh).filter((p) => inZone(p, z)).map((p) => p.text);
+    for (let i = 1; i <= 6; i++) assert.equal(t.filter((x) => x === 'N' + i).length, 1, 'N' + i);
+    assert.ok(!t.includes('N7'));
+  }
+  const ft = texts(sh).filter((p) => inZone(p, ZONES.FRONT)).map((p) => p.text);
+  assert.ok(ft.includes('+1250') && ft.includes('+3000'));
+});
+
+test('levels: front only, chain lines, labels, tints; none when unpulled', () => {
+  const m = pulled(mdl(3, 4, sixConns()));
+  const den = chooseScale(m).denominator, k = 1000 / den;
+  const fr = viewFrames(m, den), v = viewPrims(m, den);
+  const lines = v.front.filter((p) => p.ref === 'level' && p.type === 'line');
+  assert.equal(lines.length, 3); // Outlet CL, MWL, TWL (controlling = TWL)
+  for (const l of lines) assert.deepEqual(l.dash, [6, 1, 1, 1]);
+  const lab = v.front.filter((p) => p.ref === 'level' && p.type === 'text').map((p) => p.text);
+  assert.deepEqual(lab.sort(), ['MWL +1000', 'Outlet CL +600', 'TWL +3600']);
+  approx(lines.find((l) => l.y1 === fr.front.floorY - 3.6 * k).y1, fr.front.floorY - 3.6 * k);
+  const tints = v.front.filter((p) => p.ref === 'band');
+  assert.equal(tints.filter((p) => p.type === 'rect').length, bands(m.levels, m.tank).length);
+  assert.ok(new Set(tints.filter((p) => p.type === 'rect').map((p) => p.fill)).size === bands(m.levels, m.tank).length);
+  // tints are beneath the shell outline
+  assert.ok(v.front.indexOf(tints[0]) < v.front.findIndex((p) => p.ref === 'view-front' && p.type === 'rect'));
+  for (const list of [v.side, v.plan]) {
+    assert.ok(!list.some((p) => p.ref === 'level' || p.ref === 'band'));
+    assert.ok(!list.some((p) => p.type === 'text' && /volume|Submergence|Ullage|Freeboard|MWL|TWL/.test(p.text)));
+  }
+  const plain = viewPrims(mdl(3, 4, sixConns()), den);
+  assert.ok(!plain.front.some((p) => p.ref === 'level' || p.ref === 'band'));
+});
+
+test('levels: distinct controlling level gets its own line; levels at or past the top are skipped', () => {
+  const m = mdl(3, 4);
+  m.levels = { datum: 0.6, datumLabel: 'Outlet inlet plane', mwl: 1, twl: 3, controlling: 3.5 };
+  const lab = viewPrims(m, 25).front.filter((p) => p.ref === 'level' && p.type === 'text').map((p) => p.text);
+  assert.ok(lab.includes('Outlet inlet plane +600') && lab.includes('Controlling level +3500'));
+  m.levels.controlling = 4;
+  const lab2 = viewPrims(m, 25).front.filter((p) => p.ref === 'level' && p.type === 'text').length;
+  assert.equal(lab2, 3);
+});
+
+test('front dimensions: overall height and internal diameter', () => {
+  const t = viewPrims(mdl(3, 4.85, sixConns()), 50).front.filter((p) => p.type === 'text').map((p) => p.text);
+  assert.ok(t.includes('4850') && t.includes('ID 3000'));
+  const side = viewPrims(mdl(3, 4.85, sixConns()), 50).side.filter((p) => p.type === 'text').map((p) => p.text);
+  assert.ok(!side.includes('ID 3000') && !side.includes('4850'));
+});
+
+test('views: view titles, only for a valid tank, and all primitives stay in their zone', () => {
+  const m = pulled(mdl(3, 4, sixConns()));
+  const sh = buildSheet(m);
+  const t = texts(sh).map((p) => p.text);
+  for (const s of ['PLAN (ROOF OMITTED)', 'FRONT VIEW (FROM 180°)', 'SIDE VIEW (FROM 90°)']) assert.ok(t.includes(s), s);
+  const den = sh.scale.denominator, v = viewPrims(m, den);
+  for (const [name, z] of [['plan', ZONES.PLAN], ['front', ZONES.FRONT], ['side', ZONES.SIDE]]) {
+    for (const p of v[name]) {
+      const nums = Object.values(p).filter((x) => typeof x === 'number');
+      assert.ok(nums.every(Number.isFinite), name);
+      for (const [x, y] of ptsOf(p)) {
+        assert.ok(x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h, `${name} ${p.type} ${p.text || p.ref} ${x},${y}`);
+      }
+    }
+  }
+  allInside(sh);
+  const bad = buildSheet(mdl(NaN, 4, sixConns()));
+  assert.ok(!bad.pages[0].some((p) => /^view-/.test(p.ref || '') || /^N\d$/.test(p.ref || '')));
+});
+
+test('views: many connections and a non-standard scale stay finite and in zone', () => {
+  const many = Array.from({ length: 12 }, (_, i) => conn({ id: 'c' + i, height: 0.3 + i * 0.3, angle: i * 30 }));
+  allInside(buildSheet(mdl(3, 4, many)));
+  const huge = buildSheet(mdl(60, 30, many));
+  assert.ok(!huge.scale.standard);
+  allInside(huge);
 });
