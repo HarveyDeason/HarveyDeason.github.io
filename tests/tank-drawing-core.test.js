@@ -5,7 +5,7 @@ import {
   A3, STANDARD_SCALES, STAMP, FIXED_NOTE, DEFAULT_PROJECTION_MM, PULL_DEFAULT_ANGLES,
   normaliseAngle, planPoint, projectShell, faceHalfWidth, tagFor, sheetText,
   defaultModel, newConnection, restoreModel, validConnection, checkDrawing, drawingFileName,
-  pullFromTank, bands,
+  pullFromTank, bands, ZONES, ANNOT, chooseScale, wrapText, buildSheet,
 } from '../assets/js/tank-drawing-core.js';
 import { calcTank } from '../assets/js/hydro-core.js';
 
@@ -366,4 +366,167 @@ test('bands: height below TWL clamps to the shell', () => {
   const low = bands(lv, { diameter: 2, height: 0.5 });
   assert.deepEqual(low.map((x) => x.name), ['Dead volume']);
   approx(low[0].to, 0.5);
+});
+
+// ---- Task 4: sheet frame ----
+
+const estW = (t, size) => t.length * 0.55 * size * 0.3528;
+const conn = (over = {}) => ({ ...newConnection({ connections: [], tank: { height: 4 } }), ...over });
+const mdl = (D, H, conns = []) => ({ ...defaultModel('2026-12-16'), tank: { diameter: D, height: H }, connections: conns });
+const texts = (sheet) => sheet.pages.flat().filter((p) => p.type === 'text');
+
+test('chooseScale: fits every view; standard means the next one up does not fit', () => {
+  const a = 2 * ANNOT;
+  for (const [D, H, base] of [[1, 1], [3, 4], [2, 12], [8, 3], [30, 10], [3, 4, true]]) {
+    const conns = [conn({ dn: 150, projection: 150 })];
+    if (base) conns.push(conn({ id: 'b', location: 'base', offset: 0, projection: 300 }));
+    const m = mdl(D, H, conns);
+    const { denominator: den, standard } = chooseScale(m);
+    const plan = D * 1000 + 300, elH = H * 1000 + (base ? 300 : 0);
+    const fits = (d) => plan / d + a <= ZONES.PLAN.w && plan / d + a <= ZONES.PLAN.h
+      && plan / d + a <= ZONES.FRONT.w && plan / d + a <= ZONES.SIDE.w
+      && elH / d + a <= ZONES.FRONT.h && elH / d + a <= ZONES.SIDE.h;
+    assert.ok(fits(den), `${D}x${H} fits at 1:${den}`);
+    if (standard) {
+      assert.ok(STANDARD_SCALES.includes(den));
+      const i = STANDARD_SCALES.indexOf(den);
+      if (i > 0) assert.ok(!fits(STANDARD_SCALES[i - 1]));
+    } else {
+      assert.ok(Number.isInteger(den) && den > 200 && !fits(den - 1));
+    }
+  }
+  assert.deepEqual(chooseScale(mdl(3, 4)), { denominator: 50, standard: true });
+  const big = chooseScale(mdl(30, 10, [conn()]));
+  assert.equal(big.standard, false);
+  assert.ok(Number.isInteger(big.denominator));
+  assert.deepEqual(chooseScale(mdl(NaN, 4)), { denominator: 50, standard: true });
+});
+
+test('wrapText: width respected, long words hard-broken, empty gives []', () => {
+  const lines = wrapText('the quick brown fox jumps over the lazy dog '.repeat(5), 7, 40);
+  assert.ok(lines.length > 1);
+  for (const l of lines) assert.ok(estW(l, 7) <= 40 + 1e-9);
+  const hard = wrapText('x'.repeat(200), 7, 40);
+  assert.ok(hard.length > 1 && hard.join('') === 'x'.repeat(200));
+  for (const l of hard) assert.ok(estW(l, 7) <= 40 + 1e-9);
+  assert.deepEqual(wrapText('', 7, 40), []);
+  assert.deepEqual(wrapText('   ', 7, 40), []);
+});
+
+test('buildSheet: default model has frame, stamp, note, scale, schedule header', () => {
+  const m = defaultModel('2026-12-16');
+  m.title.projectName = 'Alpha WTW'; m.title.projectNumber = 'P-123'; m.title.drawnBy = 'AB';
+  const sh = buildSheet(m);
+  assert.equal(sh.pages.length, 1);
+  assert.deepEqual(sh.issues, checkDrawing(m));
+  const t = texts(sh).map((x) => x.text);
+  assert.ok(t.includes(STAMP));
+  assert.ok(t.includes(FIXED_NOTE) || t.join(' ').includes(FIXED_NOTE));
+  assert.ok(t.some((x) => x.includes('SCALE 1:') && x.includes('@ A3')));
+  for (const v of ['Alpha WTW', 'P-123', 'AB', 'P01', '2026-12-16', 'Tank general arrangement']) {
+    assert.ok(t.includes(v), v);
+  }
+  for (const h of ['Tag', 'Service', 'DN', 'Location', 'Height / offset (mm)', 'Angle (°)', 'Projection (mm)', 'Notes', 'No connections']) {
+    assert.ok(t.includes(h), h);
+  }
+  assert.ok(!/ytl|wessex|harvey|hydrosizer/i.test(t.join('|')));
+  assert.ok(sh.pages[0].some((p) => p.type === 'rect' && p.x === 10 && p.y === 10 && p.w === 400 && p.h === 277));
+});
+
+test('buildSheet: schedule rows, tags by position, whole-mm heights', () => {
+  const conns = [];
+  for (let i = 0; i < 6; i++) conns.push(conn({ id: 'c' + i, service: 'S' + i, height: 1.25, angle: i === 1 ? 22.5 : 135 }));
+  const sh = buildSheet(mdl(3, 4, conns));
+  const t = texts(sh).map((x) => x.text);
+  for (let i = 1; i <= 6; i++) assert.equal(t.filter((x) => x === 'N' + i).length, 1);
+  assert.equal(t.filter((x) => x === '1250').length, 6);
+  assert.ok(t.includes('22.5') && t.includes('135') && t.includes('150') && t.includes('Shell'));
+  assert.ok(!t.includes('No connections'));
+  const base = buildSheet(mdl(3, 4, [conn({ location: 'base', offset: 0.5, angle: 90 })]));
+  const bt = texts(base).map((x) => x.text);
+  assert.ok(bt.includes('Base') && bt.includes('500'));
+});
+
+test('buildSheet: invalid rows skipped, tag by list index', () => {
+  const sh = buildSheet(mdl(3, 4, [conn({ id: 'a' }), conn({ id: 'b', dn: '' }), conn({ id: 'c' })]));
+  const t = texts(sh).map((x) => x.text);
+  assert.ok(t.includes('N1') && t.includes('N3') && !t.includes('N2'));
+  const none = buildSheet(mdl(3, 4, [conn({ dn: '' })]));
+  assert.ok(texts(none).some((x) => x.text === 'No connections'));
+});
+
+test('buildSheet: pagination at 40 connections, one page at 12', () => {
+  const mk = (n) => Array.from({ length: n }, (_, i) => conn({ id: 'c' + i }));
+  assert.equal(buildSheet(mdl(3, 4, mk(12))).pages.length, 1);
+  const sh = buildSheet(mdl(3, 4, mk(40)));
+  assert.equal(sh.pages.length, 2);
+  const t = sh.pages.flat().filter((p) => p.type === 'text').map((x) => x.text);
+  for (let i = 1; i <= 40; i++) assert.equal(t.filter((x) => x === 'N' + i).length, 1, 'N' + i);
+  const p2 = sh.pages[1].filter((p) => p.type === 'text').map((x) => x.text);
+  assert.ok(p2.includes(STAMP));
+  assert.ok(p2.includes('Sheet 2 of 2') && sh.pages[0].some((p) => p.text === 'Sheet 1 of 2'));
+  assert.ok(p2.filter((x) => x === 'Tag').length === 1);
+});
+
+test('buildSheet: volumes table only when pulled', () => {
+  const plain = texts(buildSheet(mdl(3, 4))).map((x) => x.text);
+  assert.ok(!plain.some((x) => x.includes('Dead volume')));
+  const m = mdl(4, 5);
+  m.levels = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 3, controlling: 3.5 };
+  const t = texts(buildSheet(m)).map((x) => x.text);
+  for (const b of bands(m.levels, m.tank)) {
+    assert.ok(t.includes(b.name));
+    assert.ok(t.includes(b.volume.toFixed(1)));
+  }
+  assert.ok(t.includes('Volume (m³)') && t.includes('Depth (mm)'));
+});
+
+function allInside(sh) {
+  for (const p of sh.pages.flat()) {
+    const nums = Object.values(p).filter((v) => typeof v === 'number');
+    assert.ok(nums.every(Number.isFinite), 'finite numbers');
+    const lo = 10 - 1e-9, hx = 410 + 1e-9, hy = 287 + 1e-9;
+    const inX = (x) => x >= lo && x <= hx, inY = (y) => y >= lo && y <= hy;
+    if (p.type === 'text') {
+      const w = estW(p.text, p.size);
+      const [a, b] = p.align === 'center' ? [p.x - w / 2, p.x + w / 2] : p.align === 'right' ? [p.x - w, p.x] : [p.x, p.x + w];
+      assert.ok(inX(a) && inX(b) && inY(p.y), `text out: ${p.text}`);
+    } else if (p.type === 'line') {
+      assert.ok(inX(p.x1) && inX(p.x2) && inY(p.y1) && inY(p.y2));
+    } else if (p.type === 'rect') {
+      assert.ok(inX(p.x) && inX(p.x + p.w) && inY(p.y) && inY(p.y + p.h));
+    } else if (p.type === 'circle') {
+      assert.ok(inX(p.cx - p.r) && inX(p.cx + p.r) && inY(p.cy - p.r) && inY(p.cy + p.r));
+    } else if (p.type === 'polyline') {
+      assert.ok(p.pts.every(([x, y]) => inX(x) && inY(y)));
+    }
+  }
+}
+
+test('buildSheet: NaN tank still draws frame, title block and placeholder', () => {
+  const m = mdl(NaN, 4, [conn({ dn: '' })]);
+  const sh = buildSheet(m);
+  const t = texts(sh).map((x) => x.text);
+  assert.ok(t.includes('Enter the tank diameter and height'));
+  assert.ok(t.includes(STAMP));
+  assert.ok(sh.pages[0].some((p) => p.type === 'rect' && p.w === 400));
+  allInside(sh);
+  assert.ok(!texts(buildSheet(mdl(3, 4))).some((x) => x.text === 'Enter the tank diameter and height'));
+});
+
+test('buildSheet: long text stays inside the border', () => {
+  const m = mdl(3, 4, [conn({ service: 'S'.repeat(40), notes: 'note '.repeat(40) })]);
+  m.notes = 'long note words '.repeat(31).slice(0, 500);
+  m.title.projectName = 'P'.repeat(80);
+  m.title.drawingTitle = 'T'.repeat(120);
+  allInside(buildSheet(m));
+  const sh = buildSheet({ ...m, notes: ('word '.repeat(50) + '\n').repeat(30) });
+  allInside(sh);
+});
+
+test('buildSheet: every text is already sheetText', () => {
+  const m = mdl(3, 4, [conn({ service: 'Inlet \u2014 \u201Cmain\u201D \u2103', notes: '\u2192 ok' })]);
+  m.notes = 'Smart \u2019quotes\u2019';
+  const sh = buildSheet(m);
+  for (const p of texts(sh)) assert.equal(p.text, sheetText(p.text));
 });
