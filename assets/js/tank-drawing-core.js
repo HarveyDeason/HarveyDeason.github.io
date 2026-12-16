@@ -222,3 +222,84 @@ export function drawingFileName(title, todayIso) {
   const parts = [t.projectNumber, t.drawingTitle, t.revision].map(clean).filter(Boolean);
   return parts.length ? parts.join('_') + '.pdf' : `HydroSizer_Drawing_${todayIso}.pdf`;
 }
+
+// ---- Pull from Tank sizing, level bands ----
+
+const PULL_SERVICE = { inlet: 'Inlet', outlet: 'Outlet', overflow: 'Overflow' };
+
+/**
+ * Build a drawing model from the Tank sizing inputs and calcTank result.
+ * With `existing`, keeps hand-added rows and the user's edits on pulled rows.
+ */
+export function pullFromTank(tankInput, tankResult, existing, todayIso) {
+  if (!tankResult || tankResult.ok !== true) throw new Error('Fix the Tank sizing inputs first.');
+  const base = existing || defaultModel(todayIso);
+  const model = {
+    title: { ...base.title },
+    tank: { diameter: num(tankInput.tankDiameter), height: num(tankResult.top) },
+    connections: [],
+    levels: null,
+    notes: base.notes,
+  };
+  const old = (kind) => (existing ? existing.connections.find((c) => c.pulled === kind) : null) || null;
+  const mk = (kind, location, dn, height) => {
+    const prev = old(kind);
+    const c = {
+      id: 'pull-' + kind,
+      service: prev ? prev.service : PULL_SERVICE[kind],
+      location,
+      dn: num(dn),
+      height: num(height),
+      offset: prev && prev.location === 'base' && location === 'base' ? prev.offset : 0,
+      angle: prev ? prev.angle : PULL_DEFAULT_ANGLES[kind],
+      projection: prev ? prev.projection : DEFAULT_PROJECTION_MM,
+      notes: prev ? prev.notes : '',
+      pulled: kind,
+      angleSet: prev ? prev.angleSet : false,
+    };
+    model.connections.push(c);
+  };
+
+  const inlet = tankInput.inlet || {};
+  const outlet = tankInput.outlet || {};
+  const overflow = tankInput.overflow || {};
+  mk('inlet', 'shell', inlet.dn, num(inlet.invert) + num(inlet.dn) / 2000);
+  const vertical = outlet.orientation === 'vertical';
+  mk('outlet', vertical ? 'base' : 'shell', outlet.dn, outlet.datumHeight);
+  if (overflow.on) mk('overflow', 'shell', overflow.dn, num(tankResult.twl) + num(overflow.dn) / 2000);
+
+  if (existing) {
+    for (const c of existing.connections) if (!c.pulled) model.connections.push({ ...c });
+  }
+
+  model.levels = {
+    datum: num(tankResult.datum),
+    datumLabel: vertical ? 'Outlet inlet plane' : 'Outlet CL',
+    mwl: num(tankResult.mwl),
+    twl: num(tankResult.twl),
+    controlling: num(tankResult.controllingLevel),
+  };
+  return model;
+}
+
+/** The five internal level bands, floor up; zero or negative depth is omitted. */
+export function bands(levels, tank) {
+  if (!levels) return [];
+  const d = num(tank && tank.diameter);
+  const area = d > 0 ? Math.PI * d * d / 4 : 0;
+  const H = num(tank && tank.height);
+  const spec = [
+    ['Dead volume', 0, levels.datum],
+    ['Submergence', levels.datum, levels.mwl],
+    ['Working volume', levels.mwl, levels.twl],
+    ['Ullage', levels.twl, levels.controlling],
+    ['Freeboard', levels.controlling, H],
+  ];
+  const out = [];
+  for (const [name, a, b] of spec) {
+    const from = num(a), to = num(b), depth = to - from;
+    if (!(depth > 1e-9)) continue;
+    out.push({ name, from, to, depth, volume: area * depth });
+  }
+  return out;
+}

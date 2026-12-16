@@ -5,7 +5,9 @@ import {
   A3, STANDARD_SCALES, STAMP, FIXED_NOTE, DEFAULT_PROJECTION_MM, PULL_DEFAULT_ANGLES,
   normaliseAngle, planPoint, projectShell, faceHalfWidth, tagFor, sheetText,
   defaultModel, newConnection, restoreModel, validConnection, checkDrawing, drawingFileName,
+  pullFromTank, bands,
 } from '../assets/js/tank-drawing-core.js';
+import { calcTank } from '../assets/js/hydro-core.js';
 
 const approx = (a, b, tol = 1e-6) =>
   assert.ok(Math.abs(a - b) <= tol, `expected ${a} ≈ ${b} (±${tol})`);
@@ -213,4 +215,137 @@ test('drawingFileName', () => {
   assert.equal(drawingFileName({ projectNumber: '', drawingTitle: ' ', revision: '' }, TODAY),
     'HydroSizer_Drawing_2026-12-16.pdf');
   assert.equal(drawingFileName({ projectNumber: 'a:?b', drawingTitle: 'x', revision: '' }, TODAY), 'a - b_x.pdf');
+});
+
+// ---- Task 3: pull from Tank sizing, bands ----
+function tankIn(over = {}) {
+  const base = {
+    tankDiameter: 5, workingVolume: 100, freeboard: 0.5,
+    outlet: { orientation: 'horizontal', dn: 200, datumHeight: 0.6, bellOd: null,
+      flowMode: 'velocity', flowLs: 0, velocity: 1.5 },
+    inlet: { invert: 0.5, dn: 100, flowLs: 10 },
+    overflow: { on: true, dn: 300, cd: 0.61 },
+  };
+  return {
+    ...base, ...over,
+    outlet: { ...base.outlet, ...over.outlet },
+    inlet: { ...base.inlet, ...over.inlet },
+    overflow: { ...base.overflow, ...over.overflow },
+  };
+}
+const pull = (over, existing = null) => {
+  const input = tankIn(over);
+  const result = calcTank(input);
+  return { input, result, model: pullFromTank(input, result, existing, '2026-12-16') };
+};
+
+test('pullFromTank: horizontal outlet, overflow on', () => {
+  const { input, result, model } = pull();
+  assert.equal(model.tank.diameter, 5);
+  assert.equal(model.tank.height, result.top);
+  assert.deepEqual(model.connections.map((c) => c.service), ['Inlet', 'Outlet', 'Overflow']);
+  assert.deepEqual(model.connections.map((c) => c.pulled), ['inlet', 'outlet', 'overflow']);
+  assert.ok(model.connections.every((c) => c.location === 'shell' && c.angleSet === false));
+  assert.deepEqual(model.connections.map((c) => c.angle), [0, 180, 90]);
+  approx(model.connections[0].height, input.inlet.invert + input.inlet.dn / 2000);
+  approx(model.connections[1].height, input.outlet.datumHeight);
+  approx(model.connections[2].height, result.twl + input.overflow.dn / 2000);
+  assert.deepEqual(model.connections.map((c) => c.dn), [100, 200, 300]);
+  assert.deepEqual(model.levels, {
+    datum: result.datum, datumLabel: 'Outlet CL', mwl: result.mwl, twl: result.twl,
+    controlling: result.controllingLevel,
+  });
+  assert.equal(model.title.date, '2026-12-16');
+  assert.equal(model.title.drawingTitle, 'Tank general arrangement');
+});
+
+test('pullFromTank: vertical outlet is a base row', () => {
+  const { model } = pull({ outlet: { orientation: 'vertical' } });
+  const o = model.connections.find((c) => c.pulled === 'outlet');
+  assert.equal(o.location, 'base');
+  assert.equal(o.offset, 0);
+  assert.equal(model.levels.datumLabel, 'Outlet inlet plane');
+});
+
+test('pullFromTank: overflow off has no Overflow row', () => {
+  const { model } = pull({ overflow: { on: false } });
+  assert.deepEqual(model.connections.map((c) => c.pulled), ['inlet', 'outlet']);
+});
+
+test('pullFromTank: not ok throws', () => {
+  assert.throws(() => pullFromTank({}, { ok: false, errors: ['x'] }, null, '2026-12-16'),
+    { message: 'Fix the Tank sizing inputs first.' });
+});
+
+test('pullFromTank: re-pull keeps hand rows and user edits', () => {
+  const first = pull().model;
+  first.title.projectName = 'Proj';
+  first.notes = 'my notes';
+  first.connections.push({ ...newConnection(first), service: 'Drain' });
+  const inl = first.connections[0];
+  Object.assign(inl, { angle: 45, angleSet: true, projection: 300, notes: 'n', service: 'Feed' });
+
+  const second = pull({ inlet: { dn: 150, invert: 1 } }, first).model;
+  assert.equal(second.title.projectName, 'Proj');
+  assert.equal(second.notes, 'my notes');
+  assert.equal(second.connections.at(-1).service, 'Drain');
+  assert.equal(second.connections.length, 4);
+  const i2 = second.connections[0];
+  assert.deepEqual([i2.angle, i2.angleSet, i2.projection, i2.notes, i2.service], [45, true, 300, 'n', 'Feed']);
+  assert.equal(i2.dn, 150);
+  approx(i2.height, 1 + 150 / 2000);
+  assert.equal(first.connections[0].dn, 100, 'existing not mutated');
+
+  const off = pull({ overflow: { on: false } }, first);
+  assert.ok(!off.model.connections.some((c) => c.pulled === 'overflow'));
+  assert.equal(off.model.connections.at(-1).service, 'Drain');
+});
+
+test('pullFromTank: outlet flipped to vertical keeps angle and notes', () => {
+  const first = pull().model;
+  Object.assign(first.connections[1], { angle: 200, angleSet: true, notes: 'keep' });
+  const v = pull({ outlet: { orientation: 'vertical' } }, first).model;
+  const o = v.connections.find((c) => c.pulled === 'outlet');
+  assert.equal(o.location, 'base');
+  assert.equal(o.angle, 200);
+  assert.equal(o.notes, 'keep');
+  assert.equal(o.angleSet, true);
+});
+
+test('bands', () => {
+  const { model } = pull();
+  const b = bands(model.levels, model.tank);
+  const names = ['Dead volume', 'Submergence', 'Working volume', 'Ullage', 'Freeboard'];
+  const lv = model.levels;
+  const expectFrom = [0, lv.datum, lv.mwl, lv.twl, lv.controlling];
+  const expectTo = [lv.datum, lv.mwl, lv.twl, lv.controlling, model.tank.height];
+  const present = names.map((n, i) => i).filter((i) => expectTo[i] - expectFrom[i] > 1e-9);
+  assert.deepEqual(b.map((x) => x.name), present.map((i) => names[i]));
+  for (const x of b) {
+    const i = names.indexOf(x.name);
+    approx(x.from, expectFrom[i]); approx(x.to, expectTo[i]);
+    approx(x.depth, x.to - x.from);
+    approx(x.volume, Math.PI * 25 / 4 * x.depth, 1e-9);
+  }
+  assert.equal(b.length === 5 || lv.controlling === lv.twl, true);
+});
+
+test('bands: TWL controlling omits Ullage; short tank omits Freeboard', () => {
+  const lv = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 4, controlling: 4 };
+  const b = bands(lv, { diameter: 5, height: 5 });
+  assert.deepEqual(b.map((x) => x.name),
+    ['Dead volume', 'Submergence', 'Working volume', 'Freeboard']);
+  const short = bands({ ...lv, controlling: 4.5 }, { diameter: 5, height: 4.2 });
+  assert.ok(!short.some((x) => x.name === 'Freeboard'));
+  assert.ok(short.every((x) => x.depth > 0 && x.volume >= 0));
+});
+
+test('bands: diameter changes volume; null levels; bad diameter', () => {
+  const lv = { datum: 1, datumLabel: 'Outlet CL', mwl: 2, twl: 3, controlling: 3.5 };
+  const a = bands(lv, { diameter: 2, height: 4 });
+  const c = bands(lv, { diameter: 4, height: 4 });
+  approx(c[0].volume, a[0].volume * 4);
+  assert.deepEqual(bands(null, { diameter: 2, height: 4 }), []);
+  assert.ok(bands(lv, { diameter: NaN, height: 4 }).every((x) => x.volume === 0));
+  assert.ok(bands(lv, { diameter: -1, height: 4 }).every((x) => x.volume === 0));
 });
