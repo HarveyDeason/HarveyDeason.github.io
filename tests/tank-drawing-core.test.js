@@ -6,8 +6,10 @@ import {
   normaliseAngle, planPoint, projectShell, faceHalfWidth, tagFor, sheetText,
   defaultModel, newConnection, restoreModel, validConnection, checkDrawing, drawingFileName,
   pullFromTank, bands, ZONES, ANNOT, PALETTE, chooseScale, scaleFits, annotFor, wrapText, buildSheet,
-  viewFrames, viewPrims,
+  viewFrames, viewPrims, primitivesToPdf, renderSheetPdf,
 } from '../assets/js/tank-drawing-core.js';
+import fs from 'node:fs';
+import vm from 'node:vm';
 import { calcTank } from '../assets/js/hydro-core.js';
 
 const approx = (a, b, tol = 1e-6) =>
@@ -1000,4 +1002,120 @@ test('views: many connections and a non-standard scale stay finite and in zone',
   const huge = buildSheet(mdl(60, 30, many));
   assert.ok(!huge.scale.standard);
   allInside(huge);
+});
+
+// ---- Vector PDF ----
+function fakePdf() {
+  const calls = [];
+  const pdf = { calls };
+  for (const n of ['setLineJoin', 'setDrawColor', 'setFillColor', 'setTextColor', 'setLineWidth', 'setLineDashPattern',
+    'setFont', 'setFontSize', 'text', 'line', 'lines', 'circle', 'ellipse', 'rect', 'roundedRect', 'addPage']) {
+    pdf[n] = (...a) => { calls.push([n, ...a]); return pdf; };
+  }
+  return pdf;
+}
+const without = (calls, ...names) => calls.filter((c) => !names.includes(c[0]));
+
+test('pdf: dashed line sets the pattern, draws, then resets it', () => {
+  const pdf = fakePdf();
+  primitivesToPdf(pdf, [{ type: 'line', x1: 1, y1: 2, x2: 3, y2: 4, lw: 0.35, dash: [2, 1] }]);
+  const c = without(pdf.calls, 'setLineJoin', 'setDrawColor', 'setLineWidth');
+  assert.deepEqual(c, [['setLineDashPattern', [2, 1], 0], ['line', 1, 2, 3, 4], ['setLineDashPattern', [], 0]]);
+  assert.ok(pdf.calls.some((c) => c[0] === 'setLineWidth' && c[1] === 0.35));
+});
+
+test('pdf: bold right-aligned text', () => {
+  const pdf = fakePdf();
+  primitivesToPdf(pdf, [{ type: 'text', x: 10, y: 20, text: 'Hi', size: 9, align: 'right', bold: true }]);
+  assert.deepEqual(without(pdf.calls, 'setLineJoin', 'setTextColor'),
+    [['setFont', 'helvetica', 'bold'], ['setFontSize', 9], ['text', 'Hi', 10, 20, { align: 'right' }]]);
+});
+
+test('pdf: rect style F without a line, FD with one, S unfilled', () => {
+  const style = (p) => { const f = fakePdf(); primitivesToPdf(f, [p]); return f.calls.find((c) => c[0] === 'rect')?.[5]; };
+  const r = { type: 'rect', x: 1, y: 2, w: 3, h: 4 };
+  assert.equal(style({ ...r, fill: '#dbe0dd', lw: 0 }), 'F');
+  assert.equal(style({ ...r, fill: '#dbe0dd', lw: 0.25 }), 'FD');
+  assert.equal(style({ ...r, lw: 0.25 }), 'S');
+});
+
+test('pdf: lw 0 never draws a hairline; unfilled lw 0 draws nothing', () => {
+  const f = fakePdf();
+  primitivesToPdf(f, [{ type: 'rect', x: 1, y: 2, w: 3, h: 4, fill: '#eef1ef', lw: 0 }]);
+  assert.ok(!f.calls.some((c) => c[0] === 'setLineWidth' || c[0] === 'setDrawColor'));
+  assert.ok(f.calls.some((c) => c[0] === 'setFillColor' && c[1] === '#eef1ef'));
+  const g = fakePdf();
+  primitivesToPdf(g, [{ type: 'line', x1: 0, y1: 0, x2: 1, y2: 1, lw: 0 }, { type: 'circle', cx: 1, cy: 1, r: 1, lw: 0 }]);
+  assert.ok(!g.calls.some((c) => ['line', 'circle'].includes(c[0])));
+});
+
+test('pdf: stroke, text colour (reset per text), rounded rect, letter spacing', () => {
+  const f = fakePdf();
+  primitivesToPdf(f, [
+    { type: 'line', x1: 0, y1: 0, x2: 1, y2: 1, lw: 0.5, stroke: '#a8a29e' },
+    { type: 'line', x1: 0, y1: 0, x2: 1, y2: 1, lw: 0.5 },
+    { type: 'rect', x: 1, y: 2, w: 30, h: 8, rx: 1.5, fill: '#ffffff', lw: 0.25 },
+    { type: 'text', x: 5, y: 6, text: 'A', size: 7, color: '#78716c', spacing: 0.4 },
+    { type: 'text', x: 5, y: 6, text: 'B', size: 7 },
+  ]);
+  const draws = f.calls.filter((c) => c[0] === 'setDrawColor').map((c) => c[1]);
+  assert.deepEqual(draws, ['#a8a29e', '#1c1917', '#1c1917']);
+  assert.deepEqual(f.calls.find((c) => c[0] === 'roundedRect'), ['roundedRect', 1, 2, 30, 8, 1.5, 1.5, 'FD']);
+  assert.ok(!f.calls.some((c) => c[0] === 'rect'));
+  assert.deepEqual(f.calls.filter((c) => c[0] === 'setTextColor').map((c) => c[1]), ['#78716c', '#1c1917']);
+  const t = f.calls.filter((c) => c[0] === 'text');
+  assert.deepEqual(t[0], ['text', 'A', 5, 6, { align: 'left', charSpace: 0.4 }]);
+  assert.deepEqual(t[1], ['text', 'B', 5, 6, { align: 'left' }]);
+});
+
+test('pdf: letter-spaced right and centre text shift the anchor (jsPDF ignores charSpace when aligning)', () => {
+  const f = fakePdf();
+  primitivesToPdf(f, [
+    { type: 'text', x: 100, y: 5, text: 'ABCD', size: 7, align: 'right', spacing: 0.5 },
+    { type: 'text', x: 100, y: 5, text: 'ABCD', size: 7, align: 'center', spacing: 0.5 },
+  ]);
+  const t = f.calls.filter((c) => c[0] === 'text');
+  assert.deepEqual(t[0], ['text', 'ABCD', 98, 5, { align: 'right', charSpace: 0.5 }]);
+  assert.deepEqual(t[1], ['text', 'ABCD', 99, 5, { align: 'center', charSpace: 0.5 }]);
+});
+
+test('pdf: filled ellipse, polyline and circle', () => {
+  const f = fakePdf();
+  primitivesToPdf(f, [
+    { type: 'ellipse', cx: 10, cy: 20, rx: 5, ry: 2, fill: '#bbc4bf', lw: 0.25 },
+    { type: 'ellipse', cx: 10, cy: 20, rx: 5, ry: 2, lw: 0.25 },
+    { type: 'polyline', pts: [[0, 0], [4, 0], [4, 3]], closed: true, fill: '#dbe0dd', lw: 0 },
+    { type: 'circle', cx: 1, cy: 2, r: 3, fill: '#fff', lw: 0 },
+  ]);
+  const e = f.calls.filter((c) => c[0] === 'ellipse');
+  assert.deepEqual(e[0], ['ellipse', 10, 20, 5, 2, 'FD']);
+  assert.deepEqual(e[1], ['ellipse', 10, 20, 5, 2, 'S']);
+  assert.ok(f.calls.some((c) => c[0] === 'setFillColor' && c[1] === '#bbc4bf'));
+  assert.deepEqual(f.calls.find((c) => c[0] === 'lines'), ['lines', [[4, 0], [0, 3]], 0, 0, [1, 1], 'F', true]);
+  assert.deepEqual(f.calls.find((c) => c[0] === 'circle'), ['circle', 1, 2, 3, 'F']);
+});
+
+test('pdf: renderSheetPdf adds exactly one page for 40 connections, none for 12', () => {
+  const created = [];
+  class Fake { constructor(o) { created.push(o); Object.assign(this, fakePdf()); } }
+  const mk = (n) => Array.from({ length: n }, (_, i) => conn({ id: 'c' + i }));
+  const a = renderSheetPdf(Fake, mdl(3, 4, mk(40)));
+  assert.equal(a.calls.filter((c) => c[0] === 'addPage').length, 1);
+  assert.deepEqual(created[0], { orientation: 'landscape', unit: 'mm', format: 'a3' });
+  const b = renderSheetPdf(Fake, mdl(3, 4, mk(12)));
+  assert.equal(b.calls.filter((c) => c[0] === 'addPage').length, 0);
+});
+
+function loadJsPdf() {
+  const src = fs.readFileSync(new URL('../assets/vendor/jspdf.umd.min.js', import.meta.url), 'utf8');
+  const mod = { exports: {} };
+  vm.runInThisContext('(function(module,exports,require){' + src + '\n})')(mod, mod.exports, () => ({}));
+  return mod.exports.jsPDF;
+}
+
+test('pdf: real jsPDF makes an A3 landscape page carrying the stamp as text', () => {
+  const pdf = renderSheetPdf(loadJsPdf(), mockModel());
+  const out = pdf.output();
+  assert.match(out, /MediaBox \[0 0 1190\.5\d* 841\.8\d*\]/);
+  assert.ok(out.includes('NOT FOR CONSTRUCTION'));
 });

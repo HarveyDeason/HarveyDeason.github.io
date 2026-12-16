@@ -1113,3 +1113,73 @@ export function buildSheet(model) {
   if (scale.fallback) issues.push({ kind: 'scaleFallback', ids: [], requested: model.scale });
   return { pages, scale, issues };
 }
+
+// ---- Vector PDF ----
+// Pure: calls only methods of the jsPDF instance it is given. Sheet mm in, PDF mm out (unit 'mm').
+const PDF_INK = '#1c1917';
+
+/** Draw primitives onto the current page of a jsPDF instance (unit mm). Matches the SVG writer. */
+export function primitivesToPdf(pdf, prims) {
+  pdf.setLineJoin('round');
+  for (const p of prims) {
+    if (p.type === 'text') {
+      pdf.setTextColor(p.color || PDF_INK);
+      pdf.setFont('helvetica', p.bold ? 'bold' : 'normal');
+      pdf.setFontSize(p.size);
+      const str = String(p.text);
+      const align = p.align || 'left';
+      const opts = { align };
+      let x = p.x;
+      if (p.spacing) {
+        opts.charSpace = p.spacing;
+        // jsPDF's right/centre alignment ignores charSpace (Tc adds spacing after every glyph),
+        // so shift the anchor by the extra width ourselves.
+        const extra = p.spacing * str.length;
+        if (align === 'right') x -= extra;
+        else if (align === 'center') x -= extra / 2;
+      }
+      pdf.text(str, x, p.y, opts);
+      continue;
+    }
+    if (!['line', 'polyline', 'circle', 'ellipse', 'rect'].includes(p.type)) continue;
+    const hasFill = p.type !== 'line' && !!p.fill;
+    const hasLine = p.lw !== 0;
+    if (!hasFill && !hasLine) continue;
+    const style = hasFill && hasLine ? 'FD' : hasFill ? 'F' : 'S';
+    if (hasLine) {
+      pdf.setDrawColor(p.stroke || PDF_INK);
+      pdf.setLineWidth(p.lw ?? 0.25);
+    }
+    if (hasFill) pdf.setFillColor(p.fill);
+    const dashed = hasLine && Array.isArray(p.dash) && p.dash.length > 0;
+    if (dashed) pdf.setLineDashPattern(p.dash, 0);
+    switch (p.type) {
+      case 'line': pdf.line(p.x1, p.y1, p.x2, p.y2); break;
+      case 'polyline': {
+        if (!p.pts || p.pts.length < 2) break;
+        const [x0, y0] = p.pts[0];
+        const segs = p.pts.slice(1).map(([x, y], i) => [x - p.pts[i][0], y - p.pts[i][1]]);
+        pdf.lines(segs, x0, y0, [1, 1], style, !!p.closed);
+        break;
+      }
+      case 'circle': pdf.circle(p.cx, p.cy, p.r, style); break;
+      case 'ellipse': pdf.ellipse(p.cx, p.cy, p.rx, p.ry, style); break;
+      case 'rect':
+        if (p.rx) pdf.roundedRect(p.x, p.y, p.w, p.h, p.rx, p.rx, style);
+        else pdf.rect(p.x, p.y, p.w, p.h, style);
+        break;
+    }
+    if (dashed) pdf.setLineDashPattern([], 0);
+  }
+}
+
+/** The sheet as a new A3 landscape PDF, one page per sheet page. JsPDF is the jsPDF constructor. */
+export function renderSheetPdf(JsPDF, model) {
+  const sheet = buildSheet(model);
+  const pdf = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
+  sheet.pages.forEach((prims, i) => {
+    if (i > 0) pdf.addPage('a3', 'landscape');
+    primitivesToPdf(pdf, prims);
+  });
+  return pdf;
+}
