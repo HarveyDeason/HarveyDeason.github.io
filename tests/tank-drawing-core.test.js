@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   A3, STANDARD_SCALES, STAMP, FIXED_NOTE, DEFAULT_PROJECTION_MM, PULL_DEFAULT_ANGLES,
   normaliseAngle, planPoint, projectShell, faceHalfWidth, tagFor, sheetText,
+  defaultModel, newConnection, restoreModel, validConnection, checkDrawing, drawingFileName,
 } from '../assets/js/tank-drawing-core.js';
 
 const approx = (a, b, tol = 1e-6) =>
@@ -65,4 +66,151 @@ test('sheetText', () => {
   assert.equal(sheetText('A – B — C ‘q’ “d” ℄ ✓'), 'A - B - C \'q\' "d" CL ');
   assert.equal(sheetText('25°, 3 m³'), '25°, 3 m³');
   assert.equal(sheetText(null), '');
+});
+
+// ---- Task 2: model, persistence, validation, checks ----
+
+const TODAY = '2026-12-16';
+const withConns = (conns, tank = { diameter: 3, height: 4 }, levels = null) => ({
+  ...defaultModel(TODAY), tank, connections: conns, levels,
+});
+const shell = (id, dn, height, angle) => ({ ...newConnection(defaultModel(TODAY)), id, location: 'shell', dn, height, angle });
+const base = (id, dn, offset, angle) => ({ ...newConnection(defaultModel(TODAY)), id, location: 'base', dn, offset, angle });
+const kinds = (m) => checkDrawing(m).map((i) => i.kind);
+
+test('defaultModel', () => {
+  const m = defaultModel(TODAY);
+  assert.deepEqual(m.tank, { diameter: 3, height: 3 });
+  assert.deepEqual(m.connections, []);
+  assert.equal(m.levels, null);
+  assert.equal(m.notes, '');
+  assert.equal(m.title.revision, 'P01');
+  assert.equal(m.title.drawingTitle, 'Tank general arrangement');
+  assert.equal(m.title.date, TODAY);
+});
+
+test('newConnection defaults and unique ids', () => {
+  const m = defaultModel(TODAY);
+  const c = newConnection(m);
+  assert.equal(c.location, 'shell');
+  assert.equal(c.dn, 100);
+  assert.equal(c.height, 1.5);
+  assert.equal(c.angle, 0);
+  assert.equal(c.projection, 150);
+  assert.equal(c.angleSet, true);
+  assert.equal(c.pulled, null);
+  m.connections.push(c);
+  const d = newConnection(m);
+  assert.notEqual(d.id, c.id);
+  m.connections.push(d);
+  m.connections.splice(0, 1);
+  const e = newConnection(m);
+  assert.ok(!m.connections.some((x) => x.id === e.id));
+});
+
+test('restoreModel falls back to defaults and never throws', () => {
+  const d = defaultModel(TODAY);
+  for (const bad of ['{bad', 'null', '{}', null, undefined, '', '[]', '5', '"x"'])
+    assert.deepEqual(restoreModel(bad, TODAY), d, String(bad));
+});
+
+test('restoreModel fills missing fields and drops bad parts', () => {
+  const r = restoreModel(JSON.stringify({
+    title: { projectName: 'P' }, tank: { diameter: 5 }, connections: 'nope', notes: 7, levels: 'x',
+  }), TODAY);
+  assert.equal(r.title.projectName, 'P');
+  assert.equal(r.title.revision, 'P01');
+  assert.equal(r.title.date, TODAY);
+  assert.deepEqual(r.tank, { diameter: 5, height: 3 });
+  assert.deepEqual(r.connections, []);
+  assert.equal(r.notes, '');
+  assert.equal(r.levels, null);
+});
+
+test('restoreModel fills connection fields and rejects wrong types', () => {
+  const r = restoreModel(JSON.stringify({
+    tank: { diameter: 3, height: 4 },
+    connections: [{ id: 'a', dn: '150', service: 5, location: 'base' }, null, 'x', { id: 'a' }],
+  }), TODAY);
+  assert.equal(r.connections.length, 2);
+  const [c0, c1] = r.connections;
+  assert.equal(c0.dn, 100);
+  assert.equal(c0.service, '');
+  assert.equal(c0.location, 'base');
+  assert.equal(c0.height, 2);
+  assert.equal(c0.projection, 150);
+  assert.equal(c0.angleSet, true);
+  assert.equal(c0.pulled, null);
+  assert.notEqual(c1.id, c0.id);
+});
+
+test('restoreModel round trips', () => {
+  const m = defaultModel(TODAY);
+  m.title.projectName = 'X';
+  m.tank = { diameter: 4.2, height: 3.7 };
+  m.notes = 'hello';
+  m.levels = { datum: 0.4, datumLabel: 'Outlet CL', mwl: 3, twl: 3.2, controlling: 3.4 };
+  m.connections.push({ ...newConnection(m), service: 'Inlet', pulled: 'inlet', angleSet: false });
+  m.connections.push({ ...newConnection(m), location: 'base', offset: 0.5, angle: 45 });
+  assert.deepEqual(restoreModel(JSON.stringify(m), TODAY), m);
+});
+
+test('validConnection', () => {
+  const c = newConnection(defaultModel(TODAY));
+  assert.deepEqual(validConnection(c), []);
+  for (const dn of ['', 0, -5]) assert.ok(validConnection({ ...c, dn }).includes('dn'));
+  assert.ok(validConnection({ ...c, height: NaN }).includes('height'));
+  assert.ok(validConnection({ ...c, location: 'base', offset: -1 }).includes('offset'));
+  assert.ok(validConnection({ ...c, projection: -1 }).includes('projection'));
+  assert.ok(validConnection({ ...c, angle: NaN }).includes('angle'));
+  assert.deepEqual(validConnection({ ...c, height: 99 }), []);
+});
+
+test('checkDrawing above top / below floor', () => {
+  assert.deepEqual(checkDrawing(withConns([shell('a', 200, 3.95, 0)])), [{ kind: 'aboveTop', ids: ['a'] }]);
+  assert.deepEqual(checkDrawing(withConns([shell('a', 200, 0.05, 0)])), [{ kind: 'belowFloor', ids: ['a'] }]);
+  assert.deepEqual(checkDrawing(withConns([shell('a', 200, 2.0, 0)])), []);
+});
+
+test('checkDrawing outside base', () => {
+  assert.deepEqual(checkDrawing(withConns([base('a', 200, 1.45, 0)])), [{ kind: 'outsideBase', ids: ['a'] }]);
+  assert.deepEqual(checkDrawing(withConns([base('a', 200, 1.35, 0)])), []);
+});
+
+test('checkDrawing shell clashes', () => {
+  const a = shell('a', 200, 2, 0);
+  assert.deepEqual(checkDrawing(withConns([a, shell('b', 200, 2, 5)])), [{ kind: 'clash', ids: ['a', 'b'] }]);
+  assert.deepEqual(kinds(withConns([a, shell('b', 200, 2, 10)])), []);
+  assert.deepEqual(checkDrawing(withConns([shell('a', 200, 2, 358), shell('b', 200, 2, 3)])),
+    [{ kind: 'clash', ids: ['a', 'b'] }]);
+  assert.deepEqual(kinds(withConns([a, shell('b', 200, 3, 0)])), []);
+  assert.deepEqual(kinds(withConns([a, shell('b', 200, 1, 0)])), []);
+});
+
+test('checkDrawing base clashes', () => {
+  assert.deepEqual(checkDrawing(withConns([base('a', 150, 0.5, 0), base('b', 150, 0.5, 10)])),
+    [{ kind: 'clash', ids: ['a', 'b'] }]);
+  assert.deepEqual(kinds(withConns([base('a', 150, 0.5, 0), base('b', 150, 0.5, 180)])), []);
+});
+
+test('checkDrawing levels and angle not set', () => {
+  const lv = { datum: 0, datumLabel: 'Outlet CL', mwl: 3, twl: 3.5, controlling: 4.2 };
+  assert.deepEqual(checkDrawing(withConns([], { diameter: 3, height: 4 }, lv)), [{ kind: 'levelAboveTop', ids: [] }]);
+  assert.deepEqual(kinds(withConns([], { diameter: 3, height: 4 }, { ...lv, controlling: 3.9 })), []);
+  const p = { ...shell('a', 100, 2, 0), pulled: 'inlet', angleSet: false };
+  assert.deepEqual(checkDrawing(withConns([p])), [{ kind: 'angleNotSet', ids: ['a'] }]);
+});
+
+test('checkDrawing skips invalid rows', () => {
+  const bad = [shell('a', 200, NaN, 0), shell('b', 0, 3.99, 0), shell('c', 200, 2, 0), shell('d', 200, 2, NaN),
+    { ...shell('e', 200, 2, 0), pulled: 'inlet', angleSet: false, dn: -1 }];
+  assert.deepEqual(checkDrawing(withConns(bad)), []);
+});
+
+test('drawingFileName', () => {
+  assert.equal(drawingFileName({ projectNumber: 'P-123', drawingTitle: 'Tank GA / east', revision: 'P01' }, TODAY),
+    'P-123_Tank GA - east_P01.pdf');
+  assert.equal(drawingFileName({ projectNumber: '', drawingTitle: ' ', revision: '' }, TODAY),
+    'HydroSizer_Drawing_2026-12-16.pdf');
+  assert.equal(drawingFileName({ projectNumber: 'a:?b', drawingTitle: 'x', revision: '' }, TODAY), 'a - b_x.pdf');
 });

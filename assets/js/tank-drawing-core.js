@@ -69,3 +69,156 @@ export function sheetText(s) {
     .replace(/℄/g, 'CL')
     .replace(/[^\u0000-\u00FF]/g, '');
 }
+
+// ---- Model, persistence, validation, checks ----
+
+const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
+const isStr = (x) => typeof x === 'string';
+const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+const PULLED = ['inlet', 'outlet', 'overflow'];
+const DATUM_LABELS = ['Outlet CL', 'Outlet inlet plane'];
+
+export function defaultModel(todayIso) {
+  return {
+    title: {
+      projectName: '', projectNumber: '', revision: 'P01', drawnBy: '',
+      date: todayIso, drawingTitle: 'Tank general arrangement',
+    },
+    tank: { diameter: 3, height: 3 },
+    connections: [],
+    levels: null,
+    notes: '',
+  };
+}
+
+function uniqueId(connections) {
+  const used = new Set(connections.map((c) => c.id));
+  let n = connections.length + 1;
+  while (used.has('c' + n)) n++;
+  return 'c' + n;
+}
+
+export function newConnection(model) {
+  const conns = (model && model.connections) || [];
+  const h = model && model.tank ? num(model.tank.height) : 0;
+  return {
+    id: uniqueId(conns), service: '', location: 'shell', dn: 100, height: h / 2, offset: 0,
+    angle: 0, projection: DEFAULT_PROJECTION_MM, notes: '', pulled: null, angleSet: true,
+  };
+}
+
+function restoreConnection(raw, soFar, tank) {
+  const d = newConnection({ connections: soFar, tank });
+  if (!isObj(raw)) return null;
+  const c = {
+    id: isStr(raw.id) && raw.id && !soFar.some((x) => x.id === raw.id) ? raw.id : d.id,
+    service: isStr(raw.service) ? raw.service : d.service,
+    location: raw.location === 'shell' || raw.location === 'base' ? raw.location : d.location,
+    dn: isNum(raw.dn) ? raw.dn : d.dn,
+    height: isNum(raw.height) ? raw.height : d.height,
+    offset: isNum(raw.offset) ? raw.offset : d.offset,
+    angle: isNum(raw.angle) ? raw.angle : d.angle,
+    projection: isNum(raw.projection) ? raw.projection : d.projection,
+    notes: isStr(raw.notes) ? raw.notes : d.notes,
+    pulled: PULLED.includes(raw.pulled) ? raw.pulled : null,
+    angleSet: typeof raw.angleSet === 'boolean' ? raw.angleSet : d.angleSet,
+  };
+  return c;
+}
+
+/** Rebuild a model from the raw stored string; never throws. */
+export function restoreModel(json, todayIso) {
+  const m = defaultModel(todayIso);
+  let raw;
+  try { raw = JSON.parse(json); } catch (e) { return m; }
+  if (!isObj(raw)) return m;
+  if (isObj(raw.title)) {
+    for (const k of Object.keys(m.title)) if (isStr(raw.title[k])) m.title[k] = raw.title[k];
+  }
+  if (isObj(raw.tank)) {
+    if (isNum(raw.tank.diameter)) m.tank.diameter = raw.tank.diameter;
+    if (isNum(raw.tank.height)) m.tank.height = raw.tank.height;
+  }
+  if (Array.isArray(raw.connections)) {
+    for (const rc of raw.connections) {
+      const c = restoreConnection(rc, m.connections, m.tank);
+      if (c) m.connections.push(c);
+    }
+  }
+  const lv = raw.levels;
+  if (isObj(lv) && ['datum', 'mwl', 'twl', 'controlling'].every((k) => isNum(lv[k]))) {
+    m.levels = {
+      datum: lv.datum,
+      datumLabel: DATUM_LABELS.includes(lv.datumLabel) ? lv.datumLabel : DATUM_LABELS[0],
+      mwl: lv.mwl, twl: lv.twl, controlling: lv.controlling,
+    };
+  }
+  if (isStr(raw.notes)) m.notes = raw.notes;
+  return m;
+}
+
+/** Names of the fields of a connection row that are not usable numbers. */
+export function validConnection(c) {
+  const bad = [];
+  if (!isNum(c.dn) || !(c.dn > 0)) bad.push('dn');
+  if (c.location === 'base') {
+    if (!isNum(c.offset) || c.offset < 0) bad.push('offset');
+  } else if (!isNum(c.height)) bad.push('height');
+  if (!isNum(c.projection) || c.projection < 0) bad.push('projection');
+  if (!isNum(c.angle)) bad.push('angle');
+  return bad;
+}
+
+/** Problems with the drawing; invalid rows are skipped. */
+export function checkDrawing(model) {
+  const issues = [];
+  const R = num(model.tank.diameter) / 2;
+  const H = num(model.tank.height);
+  const rows = model.connections.filter((c) => validConnection(c).length === 0);
+
+  for (const c of rows) {
+    const r = c.dn / 2000;
+    if (c.location === 'shell') {
+      if (c.height + r > H) issues.push({ kind: 'aboveTop', ids: [c.id] });
+      if (c.height - r < 0) issues.push({ kind: 'belowFloor', ids: [c.id] });
+    } else if (c.offset + r > R) {
+      issues.push({ kind: 'outsideBase', ids: [c.id] });
+    }
+    if (c.pulled && c.angleSet === false) issues.push({ kind: 'angleNotSet', ids: [c.id] });
+  }
+
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = i + 1; j < rows.length; j++) {
+      const a = rows[i], b = rows[j];
+      if (a.location !== b.location) continue;
+      const reach = (a.dn + b.dn) / 2000;
+      let dist;
+      if (a.location === 'shell') {
+        const diff = Math.abs(normaliseAngle(a.angle) - normaliseAngle(b.angle));
+        dist = Math.hypot(R * rad(Math.min(diff, 360 - diff)), a.height - b.height);
+      } else {
+        const p = planPoint(a.offset, a.angle), q = planPoint(b.offset, b.angle);
+        dist = Math.hypot(p.x - q.x, p.y - q.y);
+      }
+      if (dist < reach) issues.push({ kind: 'clash', ids: [a.id, b.id] });
+    }
+  }
+
+  if (model.levels && isNum(model.levels.controlling) && model.levels.controlling > H) {
+    issues.push({ kind: 'levelAboveTop', ids: [] });
+  }
+  return issues;
+}
+
+/** PDF file name: projectNumber_drawingTitle_revision.pdf, illegal characters tidied. */
+export function drawingFileName(title, todayIso) {
+  const t = title || {};
+  const clean = (s) => String(s == null ? '' : s)
+    .replace(/\s*[\\/:*?"<>|][\s\\/:*?"<>|]*/g, ' - ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:- )+|(?: -)+$/g, '')
+    .trim();
+  const parts = [t.projectNumber, t.drawingTitle, t.revision].map(clean).filter(Boolean);
+  return parts.length ? parts.join('_') + '.pdf' : `HydroSizer_Drawing_${todayIso}.pdf`;
+}
