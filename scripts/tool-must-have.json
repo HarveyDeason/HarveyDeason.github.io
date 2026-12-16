@@ -76,5 +76,10 @@
     "archivedPdfs",
     "tagCompare",
     "no height to measure"
+  ],
+  "hydrosizer.html": [
+    "exportDrawingPdf",
+    "tank-drawing-core.js",
+    "tab-drawings"
   ]
 }
