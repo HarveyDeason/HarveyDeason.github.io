@@ -26,7 +26,7 @@
 - Default projection 150 mm; default revision `P01`; default drawing title `Tank general arrangement`.
 - Pulled default angles: inlet 0°, outlet 180°, overflow 90°.
 - Band names, exactly: `Dead volume`, `Submergence`, `Working volume`, `Ullage`, `Freeboard`.
-- The sheet stays black on white in dark mode too.
+- The sheet stays paper-white in dark mode too, drawn in the fixed light-mode palette of the approved mock-up (`docs/superpowers/specs/2026-12-16-hydrosizer-drawings-mockup.svg`).
 - The Pipe and Tank tabs' existing Export PDF behaviour is unchanged.
 
 ## Review Focus
@@ -217,6 +217,70 @@ Sheet mapping (k = 1000/denominator, metres to sheet mm):
 - [ ] **Step 4: Run** `npm test`. Expected: PASS, and the Task 4 border and NaN tests still pass with views present.
 
 - [ ] **Step 5: Commit:** `feat(hydrosizer): plan, front and side views with level bands`.
+
+### Task 5R: Restyle the sheet to the approved mock-up; scale choice; volumes toggle
+
+Added 2026-12-16, after Harvey saw the first render ("unbelievably ugly") and approved a mock-up drawn in the Tank sizing tab's style. He also asked for a choice of scale and a volumes on/off toggle. **The reference is `docs/superpowers/specs/2026-12-16-hydrosizer-drawings-mockup.svg`.** Read it. Its colours, line weights, text sizes and arrangement are the target, and they win over Task 4/5 wording where the two differ.
+
+**Files:** Modify `assets/js/tank-drawing-core.js`, `tests/tank-drawing-core.test.js`
+
+**Interfaces:**
+- Primitive extensions (renderers in Tasks 6/7 must honour them):
+  - every drawn primitive may carry `stroke` (`'#rrggbb'`, default ink `#1c1917`);
+  - `rect` may carry `rx` (corner radius, mm);
+  - `text` may carry `color` (default ink) and `spacing` (letter spacing, mm).
+  - Fills stay solid hex, with no opacity. Tints are pre-blended over white.
+- `PALETTE` (exported): `{ink:'#1c1917', muted:'#78716c', rule:'#e7e5e4', hatch:'#d6d3d1', lead:'#a8a29e', green:'#1d3a2b', water:'#dbe0dd', waterDeep:'#bbc4bf', waterFaint:'#eef1ef', white:'#ffffff'}`.
+- Model fields (add to `defaultModel` and `restoreModel`, with old stored drawings defaulting):
+  - `scale: 'auto' | number` (default `'auto'`; a number must be one of `STANDARD_SCALES`);
+  - `showVolumes: boolean` (default `true`).
+- `scaleFits(model, denominator) → boolean`.
+- `chooseScale(model) → {denominator, standard, fallback}`:
+  - when `model.scale` is a number that fits, use it, with `fallback:false`;
+  - when it is a number that does not fit, use Auto, with `fallback:true`;
+  - Auto is as before.
+- `buildSheet(...).issues` gains `{kind:'scaleFallback', ids:[], requested}` when `fallback` is true.
+- Volumes shown = `model.levels && model.showVolumes`. When false, there are no water fills, level column, inside depth dims or volumes table.
+
+**Layout (sheet mm), replacing `ZONES`/`ANNOT`:**
+- Zones:
+  - `PLAN {x:10, y:10, w:160, h:117}`
+  - `INFO {x:170, y:10, w:130, h:117}`
+  - `FRONT {x:10, y:127, w:160, h:160}`
+  - `SIDE {x:170, y:127, w:130, h:160}`
+  - `SCHEDULE {x:300, y:10, w:110, h:216}`
+  - `TITLE {x:300, y:226, w:110, h:61}`
+- Per-view annotation margins replace the single `ANNOT`:
+  - plan: 5 on every side;
+  - front: left 14, right 42 (the level column), top 4, bottom `max(12, maxBaseProjection/den + 8)`;
+  - side: left 8, right 8, top 4, bottom as front.
+- The plan centre and front centre share x; the front and side share `floorY`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - The mock-up's example tank must pick 1:50 under Auto: `calcTank` with D 5, working volume 100, freeboard 0.5, horizontal outlet DN200 at 0.6, inlet invert 6.4 DN300, overflow on DN300, pulled, plus a drain DN150 at 270° h 0.15, a vent DN100 at 45° h 6.95, and a base DN100 at 135° offset 1.5 with projection 200.
+  - `scaleFits` agrees with `chooseScale` for every standard scale: Auto is the smallest fitting denominator.
+  - `model.scale = 20` on that tank → falls back to 50, `fallback:true`, and the `scaleFallback` issue appears.
+  - `model.scale = 100` → 100, with no fallback.
+  - `restoreModel` of a stored drawing without `scale`/`showVolumes` → `'auto'`/`true`; `scale: 33` → `'auto'`.
+  - `showVolumes:false` on a pulled model → no primitive with `fill` of `PALETTE.water` or `PALETTE.waterDeep`, no `Dead volume` text, and no level column text (`+6386`). Turning it back on restores them, because the levels are untouched.
+  - Front view with volumes:
+    - a `rect` filled `PALETTE.waterDeep` from the floor to MWL, and one filled `PALETTE.water` from MWL to TWL;
+    - a `line` stroked `PALETTE.green` at TWL;
+    - freeboard hatch lines (stroke `PALETTE.hatch`) all inside the shell between the controlling level and the top;
+    - ground hatch below `floorY`;
+    - level-column texts `+7200`, `+6700`, `+6386`, `+1293`, `+600` to the right of the shell, never closer than 3 mm vertically to each other (they are pushed apart like the tank tab's labels);
+    - inside depth dims `Freeboard 500` and `Working 5093` with `100.0 m³`.
+  - Tags are pills (`rect` with `rx > 0`, stroke `PALETTE.green`), with the tag text in `PALETTE.green`. In the front view a shell tag reads `N1 +6550`.
+  - View titles are exactly `PLAN · ROOF OMITTED`, `FRONT · FROM 180°`, `SIDE · FROM 90°`, each with a green dot. Under the front view: `Ø 5000 internal · levels in mm above floor`.
+  - The title block has a `rect` filled `PALETTE.green` holding the stamp text in `PALETTE.white` bold, and cells labelled `PROJECT`, `TITLE`, `PROJECT NO.`, `DRAWN`, `DATE`, `REV`, `SCALE`, `PROJECTION`.
+  - The schedule and volumes tables use `PALETTE.rule` row rules and have no full cell grid.
+  - Existing guarantees still hold: no primitive outside the border, no NaN, every text equals `sheetText(text)`, each view primitive inside its zone, and the 40-connection continuation page.
+  - Update the Task 4/5 tests whose wording or geometry the mock-up replaces. Do not drop their intent.
+
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement the restyle** to the mock-up. Hatching is clipped line segments computed in the core. The plan datum is the small green arrow with `0°` and `datum` at the plan zone's top-right. Plan and side interiors get `PALETTE.waterFaint` when volumes are shown.
+- [ ] **Step 4: Render and compare.** Run the controller's sample script: `node .superpowers/sdd/2026-12-16-hydrosizer-drawings/sample.mjs D:/ClaudeCode/harveydeason-site-drawings`. It writes `sample-p1.svg` next to itself. It does not yet draw `stroke`, `color`, `rx` or `spacing`, so extend its tiny SVG writer for them. Compare the result with the mock-up by reading both SVGs, and fix anything that reads differently. Then run `npm test`.
+- [ ] **Step 5: Commit:** `feat(hydrosizer): drawing sheet in the tank-tab look; scale choice; volumes toggle`.
 
 ### Task 6: The Drawings tab on the page, with the SVG preview
 

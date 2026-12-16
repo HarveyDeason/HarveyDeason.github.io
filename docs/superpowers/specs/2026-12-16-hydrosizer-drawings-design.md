@@ -207,13 +207,37 @@ on the drawing it is split into dead volume and submergence as Harvey listed.)
   A band of zero depth (e.g. ullage when TWL controls) is omitted.
 - A **Volumes table** next to the schedule: band, from (mm), to (mm), depth
   (mm), volume (m³, 1 dp), computed from the levels and the **current** diameter.
-- A **Remove levels** link drops the levels and bands (e.g. when the drawing is
-  going to a supplier who should not see them). (My call.)
+- A **Show volumes** toggle (Harvey, 2026-12-16: "toggle for volumes if you want
+  it included or not"), on by default and shown only when levels exist. Off
+  hides the water fills, level column, inside depth dimensions and the volumes
+  table, leaving shell and connections; the levels are kept, so turning it back
+  on restores them. (Replaces the earlier "Remove levels" link.)
 - A tank typed in from scratch shows no levels, bands or volumes table.
 
 ## The sheet (A3 landscape, 420 × 297 mm)
 
-Black on white in both light and dark mode (the sheet is paper). Border with a
+**Look (approved by Harvey 2026-12-16 from a mock-up, after rejecting the first
+plain render as "unbelievably ugly"):** the drawing follows the Tank sizing
+tab's elevation. The reference is
+`docs/superpowers/specs/2026-12-16-hydrosizer-drawings-mockup.svg`. Build to it.
+It shows:
+- racing-green water fills (darker below MWL, lighter for working volume) with
+  a green TWL line;
+- hatched freeboard, ground hatching under the floor;
+- heavy walls, and pipe stubs as white boxes with a dark outline;
+- a level column on the right of the front view with markers and bold heights;
+- depth dimensions inside the tank on the left;
+- connection tags as small green pills;
+- quiet tables with stone-grey rules;
+- section headings with a green dot;
+- a solid green stamp band in the title block.
+
+Colours are the site's light-mode tokens, fixed (the sheet is paper and stays
+white in dark mode too). The PDF is in colour. Where this section's earlier
+wording (tag bubbles, band names inside the shell, level labels on the left)
+differs from the mock-up, the mock-up wins.
+
+Paper-white in both light and dark mode. Border with a
 10 mm margin. Zones:
 
 ```
@@ -229,7 +253,12 @@ Black on white in both light and dark mode (the sheet is paper). Border with a
 └──────────────────────────────────┴──────────────────────────┴──────────────────┘
 ```
 
-- **Scale:** one scale for all three views, the largest of 1:10, 1:20, 1:25,
+- **Scale choice** (Harvey, 2026-12-16: "give optionality for scale"): a Scale
+  dropdown with **Auto** (the default, the rule below) and each standard scale.
+  Scales at which the views would not fit the sheet are shown but disabled
+  ("too big for the sheet"). If a scale chosen earlier no longer fits after an
+  edit, the sheet falls back to Auto and a chip says so.
+- **Auto scale:** one scale for all three views, the largest of 1:10, 1:20, 1:25,
   1:50, 1:100, 1:200 at which the plan stacked above the front view, and the
   side view beside the front view, fit their zones with room for dimensions and
   tags. Printed in the title block as "SCALE 1:50 @ A3". If even 1:200 does
