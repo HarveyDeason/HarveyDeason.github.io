@@ -5,7 +5,7 @@ import {
   A3, STANDARD_SCALES, STAMP, FIXED_NOTE, DEFAULT_PROJECTION_MM, PULL_DEFAULT_ANGLES,
   normaliseAngle, planPoint, projectShell, faceHalfWidth, tagFor, sheetText,
   defaultModel, newConnection, restoreModel, validConnection, checkDrawing, drawingFileName,
-  pullFromTank, bands, ZONES, ANNOT, PALETTE, chooseScale, scaleFits, annotFor, wrapText, buildSheet,
+  pullFromTank, pullSignature, stalePull, bands, ZONES, ANNOT, PALETTE, chooseScale, scaleFits, annotFor, wrapText, buildSheet,
   viewFrames, viewPrims, primitivesToPdf, renderSheetPdf,
 } from '../assets/js/tank-drawing-core.js';
 import fs from 'node:fs';
@@ -1118,4 +1118,38 @@ test('pdf: real jsPDF makes an A3 landscape page carrying the stamp as text', ()
   const out = pdf.output();
   assert.match(out, /MediaBox \[0 0 1190\.5\d* 841\.8\d*\]/);
   assert.ok(out.includes('NOT FOR CONSTRUCTION'));
+});
+
+// ---- Final fixes: stale pull, angle tidy-ups ----
+test('pull sets pulledFrom; same input is not stale; changed volume is', () => {
+  const { input, model } = pull({});
+  assert.equal(model.pulledFrom, pullSignature(input));
+  assert.equal(stalePull(model, tankIn({})), false);
+  assert.equal(stalePull(model, tankIn({ workingVolume: 120 })), true);
+  assert.equal(stalePull(model, null), false);
+  assert.equal(stalePull(defaultModel(TODAY), tankIn({})), false);
+  assert.equal(pullSignature(tankIn({ workingVolume: 100.00000001 })), pullSignature(tankIn({})));
+});
+
+test('restoreModel round trips pulledFrom and nulls it on old drawings', () => {
+  const { model } = pull({});
+  assert.equal(restoreModel(JSON.stringify(model), TODAY).pulledFrom, model.pulledFrom);
+  const old = { ...model }; delete old.pulledFrom;
+  assert.equal(restoreModel(JSON.stringify(old), TODAY).pulledFrom, null);
+  assert.equal(restoreModel(JSON.stringify({ ...model, pulledFrom: 5 }), TODAY).pulledFrom, null);
+});
+
+test('fmtAngle: a value that rounds to 360 prints 0', () => {
+  const c = conn({ service: 'Inlet', dn: 100, height: 1.5, angle: 359.96, projection: 150 });
+  const S = ZONES.SCHEDULE;
+  const sch = texts(buildSheet(mdl(3, 14, [c]))).filter((p) => inZone(p, S));
+  assert.ok(!sch.some((p) => p.text === '360°'));
+  assert.ok(sch.some((p) => p.text === '0°'));
+});
+
+test('checkDrawing: no angleNotSet for a centred base outlet', () => {
+  const centred = { ...base('a', 150, 0, 0), pulled: 'outlet', angleSet: false };
+  assert.deepEqual(kinds(withConns([centred])), []);
+  const off = { ...base('b', 150, 0.5, 0), pulled: 'outlet', angleSet: false };
+  assert.deepEqual(kinds(withConns([off])), ['angleNotSet']);
 });

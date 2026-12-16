@@ -90,6 +90,7 @@ export function defaultModel(todayIso) {
     notes: '',
     scale: 'auto',
     showVolumes: true,
+    pulledFrom: null,
   };
 }
 
@@ -158,6 +159,7 @@ export function restoreModel(json, todayIso) {
   if (isStr(raw.notes)) m.notes = raw.notes;
   if (raw.scale === 'auto' || (isNum(raw.scale) && STANDARD_SCALES.includes(raw.scale))) m.scale = raw.scale;
   if (typeof raw.showVolumes === 'boolean') m.showVolumes = raw.showVolumes;
+  m.pulledFrom = isStr(raw.pulledFrom) ? raw.pulledFrom : null;
   return m;
 }
 
@@ -188,7 +190,7 @@ export function checkDrawing(model) {
     } else if (c.offset + r > R) {
       issues.push({ kind: 'outsideBase', ids: [c.id] });
     }
-    if (c.pulled && c.angleSet === false) issues.push({ kind: 'angleNotSet', ids: [c.id] });
+    if (c.pulled && c.angleSet === false && !(c.location === 'base' && c.offset === 0)) issues.push({ kind: 'angleNotSet', ids: [c.id] });
   }
 
   for (let i = 0; i < rows.length; i++) {
@@ -229,6 +231,28 @@ export function drawingFileName(title, todayIso) {
 
 // ---- Pull from Tank sizing, level bands ----
 
+function sigRound(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? Number(v.toPrecision(6)) : null;
+  if (Array.isArray(v)) return v.map(sigRound);
+  if (isObj(v)) {
+    const o = {};
+    for (const k of Object.keys(v).sort()) o[k] = sigRound(v[k]);
+    return o;
+  }
+  return v === undefined ? null : v;
+}
+
+/** Stable string of the Tank sizing inputs a pull was made from (sorted keys, 6 s.f.). */
+export function pullSignature(tankInput) {
+  return JSON.stringify(sigRound(tankInput || {}));
+}
+
+/** True when the drawing was pulled from Tank sizing and those inputs have since changed. */
+export function stalePull(model, currentTankInput) {
+  return !!(model && model.levels && model.pulledFrom && currentTankInput
+    && pullSignature(currentTankInput) !== model.pulledFrom);
+}
+
 const PULL_SERVICE = { inlet: 'Inlet', outlet: 'Outlet', overflow: 'Overflow' };
 
 /**
@@ -246,6 +270,7 @@ export function pullFromTank(tankInput, tankResult, existing, todayIso) {
     notes: base.notes,
     scale: base.scale === undefined ? 'auto' : base.scale,
     showVolumes: base.showVolumes !== false,
+    pulledFrom: pullSignature(tankInput),
   };
   const old = (kind) => (existing ? existing.connections.find((c) => c.pulled === kind) : null) || null;
   const mk = (kind, location, dn, height) => {
@@ -593,7 +618,10 @@ const SCH_COLS = [
 const SCH_SIZES = [2.3, 2.15, 2.0, 1.85].map(toPt);
 
 const fmtMm = (m) => String(Math.round(num(m) * 1000));
-const fmtAngle = (a) => String(Math.round(normaliseAngle(a) * 10) / 10);
+const fmtAngle = (a) => {
+  const v = Math.round(normaliseAngle(a) * 10) / 10;
+  return String(v >= 360 ? 0 : v);
+};
 
 function scheduleCells(c, index) {
   const base = c.location === 'base';
