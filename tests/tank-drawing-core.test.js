@@ -562,6 +562,22 @@ test('schedule and volumes tables: stone rules between rows, no cell grid, tag p
   }
 });
 
+test('schedule: numeric cells never wrap, whole values, inside the zone', () => {
+  const c = conn({ service: 'Inlet', dn: 2000, height: 12.5, angle: 337.5, projection: 1000 });
+  const c2 = conn({ id: 'x', dn: 1000, height: 1.5, angle: 135.5, projection: 150 });
+  const sh = buildSheet(mdl(3, 14, [c, c2]));
+  const S = ZONES.SCHEDULE;
+  const sch = texts(sh).filter((p) => inZone(p, S));
+  for (const v of ['2000', '12500', '337.5°', '1000', '1000', '135.5°']) {
+    assert.equal(sch.filter((p) => p.text === v).length, v === '1000' ? 2 : 1, v);
+  }
+  assert.ok(!sch.some((p) => p.text === '°' || p.text === '0' || p.text === '337.5' ));
+  for (const p of sch) for (const [x] of ptsOf(p)) assert.ok(x >= S.x && x <= S.x + S.w, p.text);
+  // one text primitive per cell: 8 cells per row minus the tag pill's own text counted once
+  const rowY = sch.filter((p) => p.text === '2000')[0].y;
+  assert.equal(sch.filter((p) => Math.abs(p.y - rowY) < 0.5 && p.type === 'text').length >= 6, true);
+});
+
 test('buildSheet: invalid rows skipped, tag by list index', () => {
   const sh = buildSheet(mdl(3, 4, [conn({ id: 'a' }), conn({ id: 'b', dn: '' }), conn({ id: 'c' })]));
   const t = texts(sh).map((x) => x.text);

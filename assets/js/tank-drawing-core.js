@@ -582,13 +582,13 @@ function titleBlockPrims(model, scale, pageNo, pageCount) {
 const SCH = { dotY: 18.3, headY: 25, ruleY: 26.5, rowTop: 27, rowMin: 6, maxLines: 6, noteRoom: 7 };
 const SCH_COLS = [
   { head: 'TAG', x: 4.5 },
-  { head: 'SERVICE', x: 14, align: 'left', w: 21 },
-  { head: 'DN', x: 41, align: 'right', w: 5.5 },
-  { head: 'LOC', x: 44, align: 'left', w: 11 },
-  { head: 'HT / OFF', x: 65, align: 'right', w: 10 },
-  { head: 'ANGLE', x: 74, align: 'right', w: 8 },
-  { head: 'PROJ', x: 83, align: 'right', w: 9 },
-  { head: 'NOTES', x: 86, align: 'left', w: 20, muted: true },
+  { head: 'SERVICE', x: 14, align: 'left', w: 17 },
+  { head: 'DN', x: 37, align: 'right', w: 6, num: true },
+  { head: 'LOC', x: 39, align: 'left', w: 9, num: true },
+  { head: 'HT / OFF', x: 56.5, align: 'right', w: 7.5, num: true },
+  { head: 'ANGLE', x: 66, align: 'right', w: 9, num: true },
+  { head: 'PROJ', x: 75.5, align: 'right', w: 8, num: true },
+  { head: 'NOTES', x: 78, align: 'left', w: 28, muted: true },
 ];
 const SCH_SIZES = [2.3, 2.15, 2.0, 1.85].map(toPt);
 
@@ -606,11 +606,21 @@ function scheduleCells(c, index) {
 function layoutRow(cells, size) {
   const pitch = size * PT_MM * 1.2;
   const cols = SCH_COLS.slice(1);
-  const fitted = cols.map((col, i) => wrapText(cells[i + 1], size, col.w - 0.6));
+  const sz = cols.map((col) => (col.muted ? size * 0.93 : size));
+  const fitted = cols.map((col, i) => {
+    if (col.num) {
+      // numeric cells never wrap: shrink the cell's font until the whole value fits
+      const text = sheetText(cells[i + 1]);
+      const w = estWidth(text, sz[i]);
+      if (w > col.w) sz[i] = sz[i] * col.w / w;
+      return text ? [text] : [];
+    }
+    return wrapText(cells[i + 1], sz[i], col.w - 0.6);
+  });
   const lines = Math.max(1, ...fitted.map((l) => Math.min(l.length, SCH.maxLines)));
   const cut = fitted.map((l, i) => (l.length <= SCH.maxLines ? l
-    : fitLines(cells[i + 1], cols[i].w - 0.6, SCH.maxLines, [size]).lines));
-  return { cut, lines, pitch, h: Math.max(SCH.rowMin, (lines - 1) * pitch + SCH.rowMin) };
+    : fitLines(cells[i + 1], cols[i].w - 0.6, SCH.maxLines, [sz[i]]).lines));
+  return { cut, sz, lines, pitch, h: Math.max(SCH.rowMin, (lines - 1) * pitch + SCH.rowMin) };
 }
 
 function paginate(heights, capacity) {
@@ -659,7 +669,7 @@ function schedulePages(model) {
       out.push(pRect(x0 + 4.5, y + 1.4, 6.6, 3.4, 0.3, { fill: C.white, stroke: C.green, rx: 1.7 }));
       out.push(pText(x0 + 7.8, y + 1.4 + 1.7 + capH(toPt(1.9)) / 2, items[ri][0], toPt(1.9), 'center', true, C.green));
       SCH_COLS.slice(1).forEach((col, ci) => {
-        const sz = col.muted ? size * 0.93 : size;
+        const sz = r.sz[ci];
         r.cut[ci].forEach((ln, li) => {
           out.push(pText(x0 + col.x, base + li * r.pitch, ln, sz, col.align, false, col.muted ? C.muted : undefined));
         });
