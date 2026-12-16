@@ -454,10 +454,13 @@ function titleBlockPrims(model, scale, pageNo, pageCount) {
   vline(x0 + 65, y, y + 10);
   // third-angle projection symbol: truncated cone, front view then end view
   out.push(pText(x0 + 66.5, y + 5.8, 'THIRD ANGLE', 4.5));
-  out.push({ type: 'polyline', pts: [[x0 + 80, y + 2.2], [x0 + 85, y + 2.2], [x0 + 87, y + 8.2], [x0 + 78, y + 8.2]],
+  // axis horizontal: tall side left, short side right, end view (from the small end) to the right
+  const ay = y + 5, tallH = 7, shortH = 3.4, tx = x0 + 80, sx = x0 + 86, ccx = x0 + 96;
+  out.push({ type: 'polyline', pts: [[tx, ay - tallH / 2], [sx, ay - shortH / 2], [sx, ay + shortH / 2], [tx, ay + tallH / 2]],
     closed: true, lw: 0.25, dash: null, fill: null });
-  out.push({ type: 'circle', cx: x0 + 97, cy: y + 5.2, r: 3.4, lw: 0.25, dash: null, fill: null });
-  out.push({ type: 'circle', cx: x0 + 97, cy: y + 5.2, r: 1.7, lw: 0.25, dash: null, fill: null });
+  out.push({ type: 'circle', cx: ccx, cy: ay, r: tallH / 2, lw: 0.25, dash: null, fill: null });
+  out.push({ type: 'circle', cx: ccx, cy: ay, r: shortH / 2, lw: 0.25, dash: null, fill: null });
+  out.push(pLine(tx - 1.5, ay, ccx + tallH / 2 + 1.5, ay, 0.1, [2, 0.6, 0.4, 0.6]));
   return out;
 }
 
@@ -570,8 +573,9 @@ function infoPrims(model) {
     const cols = [
       { head: 'Band', w: 38, align: 'left' }, { head: 'From (mm)', w: 25, align: 'center' },
       { head: 'To (mm)', w: 25, align: 'center' }, { head: 'Depth (mm)', w: 25, align: 'center' },
-      { head: 'Volume (m³)', w: 28, align: 'center' },
+      { head: 'Volume (m³)', w: 0, align: 'center' },
     ];
+    cols[cols.length - 1].w = W - cols.slice(0, -1).reduce((q, c) => q + c.w, 0);
     const top = y + 4, rh = 5.5;
     const rows = bs.map((b) => [b.name, fmtMm(b.from), fmtMm(b.to), fmtMm(b.depth), b.volume.toFixed(1)]);
     const end = top + rh * (rows.length + 1);

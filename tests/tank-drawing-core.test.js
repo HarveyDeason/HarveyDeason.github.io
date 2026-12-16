@@ -530,3 +530,57 @@ test('buildSheet: every text is already sheetText', () => {
   const sh = buildSheet(m);
   for (const p of texts(sh)) assert.equal(p.text, sheetText(p.text));
 });
+
+test('title block third-angle symbol: horizontal-axis cone, tall side left, end view right', () => {
+  const sh = buildSheet(mdl(3, 4));
+  const T = ZONES.TITLE;
+  const inT = (x, y) => x >= T.x && x <= T.x + T.w && y >= T.y + 37 && y <= T.y + T.h;
+  const poly = sh.pages[0].find((p) => p.type === 'polyline' && p.pts.length === 4 && p.pts.every(([x, y]) => inT(x, y)));
+  assert.ok(poly);
+  const [a, b, c, d] = poly.pts; // a-d left edge, b-c right edge
+  assert.equal(a[0], d[0]); assert.equal(b[0], c[0]);
+  assert.ok(a[0] < b[0]);
+  const left = Math.abs(d[1] - a[1]), right = Math.abs(c[1] - b[1]);
+  assert.ok(left > right);
+  const circles = sh.pages[0].filter((p) => p.type === 'circle' && inT(p.cx, p.cy)).sort((p, q) => q.r - p.r);
+  assert.equal(circles.length, 2);
+  assert.ok(circles[0].cx === circles[1].cx && circles[0].cy === circles[1].cy);
+  assert.ok(circles[0].cx - circles[0].r > b[0]);
+  approx(circles[0].r, left / 2); approx(circles[1].r, right / 2);
+  approx(circles[0].cy, (a[1] + d[1]) / 2);
+});
+
+test('volumes table stays inside the INFO zone', () => {
+  const m = mdl(4, 5);
+  m.levels = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 3, controlling: 3.5 };
+  const I = ZONES.INFO;
+  const inI = (x, y) => x >= I.x && x <= I.x + I.w && y >= I.y && y <= I.y + I.h;
+  const prims = buildSheet(m).pages[0].filter((p) => p.x !== undefined || p.x1 !== undefined)
+    .filter((p) => (p.x ?? p.x1) >= I.x && (p.x ?? p.x1) < I.x + I.w && (p.y ?? p.y1) < I.y + I.h && (p.y ?? p.y1) >= I.y && p.type !== 'line' || (p.type === 'line' && p.x1 > I.x && p.x1 < I.x + I.w && p.y1 >= I.y && p.y1 < I.y + I.h));
+  assert.ok(prims.length > 10);
+  for (const p of prims) {
+    if (p.type === 'line') assert.ok(inI(p.x1, p.y1) && inI(p.x2, p.y2));
+    else if (p.type === 'rect') assert.ok(inI(p.x, p.y) && inI(p.x + p.w, p.y + p.h));
+    else if (p.type === 'text') {
+      const w = estW(p.text, p.size);
+      const [l, r] = p.align === 'center' ? [p.x - w / 2, p.x + w / 2] : [p.x, p.x + w];
+      assert.ok(inI(l, p.y) && inI(r, p.y), p.text);
+    }
+  }
+  const rect = prims.find((p) => p.type === 'rect');
+  const maxX = Math.max(...prims.filter((p) => p.type === 'line').map((p) => p.x1));
+  assert.ok(maxX <= rect.x + rect.w + 1e-9);
+});
+
+test('volumes table: last column is centred between its rule and the table edge', () => {
+  const m = mdl(4, 5);
+  m.levels = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 3, controlling: 3.5 };
+  const pg = buildSheet(m).pages[0];
+  const head = pg.find((p) => p.type === 'text' && p.text === 'Volume (m³)');
+  const rect = pg.find((p) => p.type === 'rect' && p.x > ZONES.INFO.x && p.x < ZONES.INFO.x + 10 && p.y < 40);
+  const rules = pg.filter((p) => p.type === 'line' && p.x1 === p.x2 && p.x1 > rect.x && p.x1 < rect.x + rect.w
+    && p.y1 === rect.y).map((p) => p.x1).sort((a, b) => a - b);
+  assert.equal(rules.length, 4);
+  approx(head.x, (rules[3] + rect.x + rect.w) / 2);
+  assert.ok(rect.x + rect.w <= ZONES.INFO.x + ZONES.INFO.w);
+});
