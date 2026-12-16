@@ -297,7 +297,7 @@ export function bands(levels, tank) {
   ];
   const out = [];
   for (const [name, a, b] of spec) {
-    const from = num(a), to = num(b), depth = to - from;
+    const from = num(a), to = Math.min(num(b), H), depth = to - from;
     if (!(depth > 1e-9)) continue;
     out.push({ name, from, to, depth, volume: area * depth });
   }

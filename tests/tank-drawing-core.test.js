@@ -349,3 +349,21 @@ test('bands: diameter changes volume; null levels; bad diameter', () => {
   assert.ok(bands(lv, { diameter: NaN, height: 4 }).every((x) => x.volume === 0));
   assert.ok(bands(lv, { diameter: -1, height: 4 }).every((x) => x.volume === 0));
 });
+
+test('bands: height below TWL clamps to the shell', () => {
+  const lv = { datum: 0.6, datumLabel: 'Outlet CL', mwl: 1, twl: 4, controlling: 4.5 };
+  const H = 3;
+  const b = bands(lv, { diameter: 2, height: H });
+  assert.deepEqual(b.map((x) => x.name), ['Dead volume', 'Submergence', 'Working volume']);
+  assert.ok(b.every((x) => x.to <= H && x.from < H));
+  const wv = b[2];
+  approx(wv.from, 1); approx(wv.to, 3); approx(wv.depth, 2);
+  approx(wv.volume, Math.PI * 2, 1e-9);
+  const total = b.reduce((s, x) => s + x.volume, 0);
+  approx(total, Math.PI * 3, 1e-9);
+  assert.ok(total <= Math.PI * 1 * H + 1e-9);
+  // height at or below the datum: only Dead volume remains, clamped.
+  const low = bands(lv, { diameter: 2, height: 0.5 });
+  assert.deepEqual(low.map((x) => x.name), ['Dead volume']);
+  approx(low[0].to, 0.5);
+});
