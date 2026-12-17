@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297" font-family="Helvetica, Arial, sans-serif">
+<defs>
+  <pattern id="fb" width="2.2" height="2.2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="2.2" stroke="#d6d3d1" stroke-width="0.45"/></pattern>
+  <pattern id="gr" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="0" y2="2.4" stroke="#d6d3d1" stroke-width="0.35"/></pattern>
+  <style>
+    .t{fill:#1c1917;font-size:2.5px}
+    .m{fill:#78716c;font-size:2.2px}
+    .h{fill:#78716c;font-size:2.1px;letter-spacing:.25px;font-weight:700}
+    .v{fill:#1c1917;font-size:2.4px;font-weight:700}
+    .tag{fill:#1d3a2b;font-size:2.1px;font-weight:700}
+    .wall{fill:none;stroke:#1c1917;stroke-width:.8;stroke-linejoin:round}
+    .pipe{fill:#fff;stroke:#1c1917;stroke-width:.35}
+    .hid{fill:none;stroke:#1c1917;stroke-width:.3;stroke-dasharray:1.2 .8}
+    .lead{fill:none;stroke:#a8a29e;stroke-width:.2}
+    .rule{stroke:#e7e5e4;stroke-width:.25}
+    .cl{stroke:#d6d3d1;stroke-width:.25;stroke-dasharray:4 1 .8 1}
+    .pill{fill:#fff;stroke:#1d3a2b;stroke-width:.3}
+    .dim{stroke:#1c1917;stroke-width:.2}
+  </style>
+</defs>
+<rect width="420" height="297" fill="#fff"/>
+<!-- sheet frame -->
+<rect x="10" y="10" width="400" height="277" fill="none" stroke="#1c1917" stroke-width=".5"/>
+<line x1="300" y1="10" x2="300" y2="287" class="rule"/>
+<line x1="10" y1="125" x2="300" y2="125" class="rule"/>
+<line x1="170" y1="125" x2="170" y2="287" class="rule"/>
+<line x1="170" y1="10" x2="170" y2="125" class="rule"/>
+
+<!-- ============ PLAN ============ -->
+<g>
+  <line x1="78" y1="12.5" x2="78" y2="122.5" class="cl"/>
+  <line x1="20" y1="67.5" x2="136" y2="67.5" class="cl"/>
+  <circle cx="78" cy="67.5" r="50" class="wall" fill="#dbe0dd" fill-opacity=".45"/>
+  <!-- datum -->
+  <path d="M152 30 l-2 4.5 h4 z" fill="#1d3a2b"/><line x1="152" y1="34.5" x2="152" y2="42" stroke="#1d3a2b" stroke-width=".4"/>
+  <text x="152" y="28" class="v" text-anchor="middle">0°</text>
+  <text x="152" y="46" class="m" text-anchor="middle">datum</text>
+  <text x="140" y="66.7" class="m">90°</text><text x="14" y="66.7" class="m">270°</text>
+  <text x="80" y="123" class="m">180°</text>
+  <!-- N1 inlet 0° DN300 -->
+  <rect x="75" y="14.5" width="6" height="3" class="pipe"/><line x1="74.3" y1="14.5" x2="81.7" y2="14.5" stroke="#1c1917" stroke-width=".5"/>
+  <line x1="81.7" y1="14.8" x2="88" y2="16" class="lead"/><rect x="88" y="14.2" width="7" height="3.6" rx="1.8" class="pill"/><text x="91.5" y="16.75" class="tag" text-anchor="middle">N1</text>
+  <!-- N2 outlet 180° DN200 -->
+  <rect x="76" y="117.5" width="4" height="3" class="pipe"/><line x1="75.3" y1="120.5" x2="80.7" y2="120.5" stroke="#1c1917" stroke-width=".5"/>
+  <line x1="80.7" y1="120" x2="86" y2="118.5" class="lead"/><rect x="86" y="116.7" width="7" height="3.6" rx="1.8" class="pill"/><text x="89.5" y="119.25" class="tag" text-anchor="middle">N2</text>
+  <!-- N3 overflow 30° DN300 -->
+  <g transform="rotate(30 78 67.5)"><rect x="75" y="14.5" width="6" height="3" class="pipe"/><line x1="74.3" y1="14.5" x2="81.7" y2="14.5" stroke="#1c1917" stroke-width=".5"/></g>
+  <line x1="106" y1="20" x2="111" y2="18" class="lead"/><rect x="111" y="16.2" width="7" height="3.6" rx="1.8" class="pill"/><text x="114.5" y="18.75" class="tag" text-anchor="middle">N3</text>
+  <!-- N5 vent 45° DN100 -->
+  <g transform="rotate(45 78 67.5)"><rect x="77" y="14.5" width="2" height="3" class="pipe"/><line x1="76.3" y1="14.5" x2="79.7" y2="14.5" stroke="#1c1917" stroke-width=".5"/></g>
+  <line x1="117" y1="29" x2="122" y2="27" class="lead"/><rect x="122" y="25.2" width="7" height="3.6" rx="1.8" class="pill"/><text x="125.5" y="27.75" class="tag" text-anchor="middle">N5</text>
+  <!-- N4 drain 270° DN150 -->
+  <rect x="25" y="66" width="3" height="3" class="pipe"/><line x1="25" y1="65.3" x2="25" y2="69.7" stroke="#1c1917" stroke-width=".5"/>
+  <line x1="25" y1="70" x2="22" y2="74" class="lead"/><rect x="15" y="74" width="7" height="3.6" rx="1.8" class="pill"/><text x="18.5" y="76.55" class="tag" text-anchor="middle">N4</text>
+  <!-- N6 base 135° r1.5 DN100 -->
+  <circle cx="99.2" cy="88.7" r="1" class="hid"/>
+  <line x1="100" y1="89.5" x2="104" y2="93" class="lead"/><rect x="104" y="92" width="7" height="3.6" rx="1.8" class="pill"/><text x="107.5" y="94.55" class="tag" text-anchor="middle">N6</text>
+  <!-- angle callouts -->
+  <text x="106" y="26.5" class="m">30°</text><text x="113" y="35" class="m">45°</text><text x="94" y="99" class="m">135°</text>
+  <circle cx="14" cy="120.5" r=".9" fill="#1d3a2b"/><text x="16.5" y="121.3" class="h">PLAN · ROOF OMITTED</text>
+</g>
+
+<!-- ============ FRONT VIEW (from 180°) ============ -->
+<g>
+  <!-- water -->
+  <rect x="28" y="148.29" width="100" height="101.86" fill="#dbe0dd"/>
+  <rect x="28" y="250.15" width="100" height="25.85" fill="#bbc4bf"/>
+  <line x1="28" y1="148.29" x2="128" y2="148.29" stroke="#1d3a2b" stroke-width=".45"/>
+  <!-- freeboard hatch -->
+  <rect x="28" y="132" width="100" height="10" fill="url(#fb)"/>
+  <line x1="28" y1="142" x2="128" y2="142" stroke="#a8a29e" stroke-width=".25" stroke-dasharray="1.5 1"/>
+  <!-- ground -->
+  <rect x="20" y="276" width="116" height="4" fill="url(#gr)"/>
+  <line x1="18" y1="276" x2="138" y2="276" stroke="#1c1917" stroke-width=".35"/>
+  <line x1="78" y1="128" x2="78" y2="283" class="cl"/>
+  <!-- shell -->
+  <rect x="28" y="132" width="100" height="144" class="wall"/>
+  <!-- connections -->
+  <circle cx="78" cy="145" r="3" class="hid"/>                                             <!-- N1 0° far -->
+  <circle cx="78" cy="264" r="2" class="pipe"/><circle cx="78" cy="264" r="2.7" fill="none" stroke="#1c1917" stroke-width=".25"/> <!-- N2 180° near -->
+  <path d="M103 142.3 H104.5 M103 148.3 H104.5" class="hid"/><ellipse cx="104.5" cy="145.29" rx="2.6" ry="3" class="hid"/> <!-- N3 30° far -->
+  <rect x="25" y="271.5" width="3" height="3" class="pipe"/><line x1="25" y1="271" x2="25" y2="275" stroke="#1c1917" stroke-width=".5"/> <!-- N4 270° -->
+  <ellipse cx="114.9" cy="137" rx="1.4" ry="2" class="hid"/>                               <!-- N5 45° far -->
+  <rect x="98.2" y="276" width="2" height="4" class="pipe"/><line x1="97.6" y1="280" x2="100.8" y2="280" stroke="#1c1917" stroke-width=".5"/> <!-- N6 base -->
+  <!-- tags -->
+  <line x1="75.5" y1="146.5" x2="70" y2="151" class="lead"/><rect x="58" y="150" width="12" height="3.6" rx="1.8" class="pill"/><text x="64" y="152.55" class="tag" text-anchor="middle">N1 +6550</text>
+  <line x1="80" y1="264" x2="88" y2="262" class="lead"/><rect x="88" y="260.2" width="12" height="3.6" rx="1.8" class="pill"/><text x="94" y="262.75" class="tag" text-anchor="middle">N2 +600</text>
+  <line x1="106" y1="147" x2="108" y2="153" class="lead"/><rect x="104" y="153" width="12" height="3.6" rx="1.8" class="pill"/><text x="110" y="155.55" class="tag" text-anchor="middle">N3 +6536</text>
+  <line x1="113" y1="138" x2="108" y2="138" class="lead"/><rect x="96" y="136.2" width="12" height="3.6" rx="1.8" class="pill"/><text x="102" y="138.75" class="tag" text-anchor="middle">N5 +6950</text>
+  <line x1="28" y1="268" x2="32" y2="266" class="lead"/><rect x="32" y="264.2" width="11" height="3.6" rx="1.8" class="pill"/><text x="37.5" y="266.75" class="tag" text-anchor="middle">N4 +150</text>
+  <line x1="100.5" y1="281" x2="104" y2="283" class="lead"/><rect x="104" y="281.4" width="7" height="3.6" rx="1.8" class="pill"/><text x="107.5" y="283.95" class="tag" text-anchor="middle">N6</text>
+  <!-- inside dims, tank-tab style -->
+  <g class="dim"><line x1="33" y1="132" x2="33" y2="142"/><line x1="31.5" y1="132" x2="34.5" y2="132"/><line x1="31.5" y1="142" x2="34.5" y2="142"/></g>
+  <text x="35.5" y="137.9" class="m">Freeboard 500</text>
+  <g class="dim"><line x1="33" y1="148.29" x2="33" y2="250.15"/><line x1="31.5" y1="148.29" x2="34.5" y2="148.29"/><line x1="31.5" y1="250.15" x2="34.5" y2="250.15"/></g>
+  <text x="35.5" y="200" class="t">Working 5093</text><text x="35.5" y="203.4" class="m">100.0 m³</text>
+  <g class="dim"><line x1="33" y1="250.15" x2="33" y2="264"/><line x1="31.5" y1="264" x2="34.5" y2="264"/></g>
+  <text x="35.5" y="258" class="m">Submergence 693</text>
+  <text x="35.5" y="272" class="m">Dead 600</text>
+  <!-- overall height, outside left -->
+  <g class="dim"><line x1="20" y1="132" x2="20" y2="276"/><line x1="18.5" y1="132" x2="26" y2="132"/><line x1="18.5" y1="276" x2="21.5" y2="276"/></g>
+  <text x="18.8" y="204" class="v" text-anchor="middle" transform="rotate(-90 18.8 204)">7200</text>
+  <!-- level column, right -->
+  <g>
+    <path d="M128 132 H134 L136 130.5" class="lead"/><path d="M136.3 128.8 h2.6 l-1.3 2 z" fill="#1d3a2b"/><text x="140" y="131.4" class="v">+7200</text><text x="149" y="131.4" class="m">Top of tank</text>
+    <path d="M128 142 H134 L136 137" class="lead" stroke-dasharray="1 .7"/><path d="M136.3 135.3 h2.6 l-1.3 2 z" fill="#1d3a2b"/><text x="140" y="137.9" class="v">+6700</text><text x="149" y="137.9" class="m">Inlet soffit (controls)</text>
+    <path d="M128 148.29 H134 L136 143.5" class="lead"/><path d="M136.3 141.8 h2.6 l-1.3 2 z" fill="#1d3a2b"/><text x="140" y="144.4" class="v" style="fill:#1d3a2b">+6386</text><text x="149" y="144.4" class="m">TWL</text>
+    <path d="M128 250.15 H136" class="lead" stroke-dasharray="1 .7"/><path d="M136.3 248.6 h2.6 l-1.3 2 z" fill="#78716c"/><text x="140" y="251" class="v">+1293</text><text x="149" y="251" class="m">MWL</text>
+    <path d="M128 264 H136" class="lead" stroke-dasharray="1 .7"/><path d="M136.3 262.5 h2.6 l-1.3 2 z" fill="#78716c"/><text x="140" y="264.9" class="v">+600</text><text x="149" y="264.9" class="m">Outlet CL</text>
+  </g>
+  <text x="28" y="285.5" class="m">Ø 5000 internal · levels in mm above floor</text>
+  <circle cx="140" cy="284.7" r=".9" fill="#1d3a2b"/><text x="142.5" y="285.5" class="h">FRONT · FROM 180°</text>
+</g>
+
+<!-- ============ SIDE VIEW (from 90°) ============ -->
+<g>
+  <rect x="177" y="276" width="116" height="4" fill="url(#gr)"/>
+  <line x1="175" y1="276" x2="295" y2="276" stroke="#1c1917" stroke-width=".35"/>
+  <line x1="235" y1="128" x2="235" y2="283" class="cl"/>
+  <rect x="185" y="132" width="100" height="144" class="wall" fill="#dbe0dd" fill-opacity=".35"/>
+  <rect x="285" y="142" width="3" height="6" class="pipe"/><line x1="288" y1="141.3" x2="288" y2="148.7" stroke="#1c1917" stroke-width=".5"/>   <!-- N1 0° -->
+  <rect x="182" y="262" width="3" height="4" class="pipe"/><line x1="182" y1="261.3" x2="182" y2="266.7" stroke="#1c1917" stroke-width=".5"/>   <!-- N2 180° -->
+  <path d="M278.3 142.3 H280.9 M278.3 148.3 H280.9" stroke="#1c1917" stroke-width=".35"/><ellipse cx="280.9" cy="145.29" rx="1.5" ry="3" class="pipe"/> <!-- N3 near -->
+  <circle cx="235" cy="273" r="1.5" class="hid"/>                                                                                               <!-- N4 far -->
+  <path d="M270.4 135 H272 M270.4 139 H272" stroke="#1c1917" stroke-width=".35"/><ellipse cx="272" cy="137" rx="1.4" ry="2" class="pipe"/>   <!-- N5 near -->
+  <rect x="212.8" y="276" width="2" height="4" class="pipe"/><line x1="212.2" y1="280" x2="215.4" y2="280" stroke="#1c1917" stroke-width=".5"/> <!-- N6 -->
+  <line x1="289" y1="145" x2="291" y2="150" class="lead"/><rect x="285" y="150" width="7" height="3.6" rx="1.8" class="pill"/><text x="288.5" y="152.55" class="tag" text-anchor="middle">N1</text>
+  <line x1="182" y1="264" x2="179" y2="258" class="lead"/><rect x="174" y="254.4" width="7" height="3.6" rx="1.8" class="pill"/><text x="177.5" y="256.95" class="tag" text-anchor="middle">N2</text>
+  <line x1="279" y1="147" x2="274" y2="152" class="lead"/><rect x="267" y="152" width="7" height="3.6" rx="1.8" class="pill"/><text x="270.5" y="154.55" class="tag" text-anchor="middle">N3</text>
+  <line x1="271" y1="135.5" x2="266" y2="134" class="lead"/><rect x="259" y="132.4" width="7" height="3.6" rx="1.8" class="pill"/><text x="262.5" y="134.95" class="tag" text-anchor="middle">N5</text>
+  <line x1="236.3" y1="272" x2="241" y2="268" class="lead"/><rect x="241" y="265.4" width="7" height="3.6" rx="1.8" class="pill"/><text x="244.5" y="267.95" class="tag" text-anchor="middle">N4</text>
+  <line x1="215" y1="281" x2="219" y2="283" class="lead"/><rect x="219" y="281.4" width="7" height="3.6" rx="1.8" class="pill"/><text x="222.5" y="283.95" class="tag" text-anchor="middle">N6</text>
+  <text x="186" y="129.5" class="m">180°</text><text x="284" y="129.5" class="m" text-anchor="end">0°</text>
+  <circle cx="176" cy="284.7" r=".9" fill="#1d3a2b"/><text x="178.5" y="285.5" class="h">SIDE · FROM 90°</text>
+</g>
+
+<!-- ============ VOLUMES + NOTES ============ -->
+<g>
+  <circle cx="177" cy="18.3" r=".9" fill="#1d3a2b"/><text x="179.5" y="19.1" class="h">VOLUMES</text>
+  <g class="m" style="font-size:1.9px;letter-spacing:.2px;font-weight:700"><text x="176" y="25">BAND</text><text x="226" y="25" text-anchor="end">FROM</text><text x="244" y="25" text-anchor="end">TO</text><text x="263" y="25" text-anchor="end">DEPTH</text><text x="292" y="25" text-anchor="end">m³</text></g>
+  <line x1="176" y1="26.5" x2="294" y2="26.5" stroke="#d6d3d1" stroke-width=".3"/>
+  <g class="t" style="font-size:2.4px">
+    <text x="176" y="30.5">Freeboard</text><text x="226" y="30.5" text-anchor="end">6700</text><text x="244" y="30.5" text-anchor="end">7200</text><text x="263" y="30.5" text-anchor="end">500</text><text x="292" y="30.5" text-anchor="end">9.8</text>
+    <text x="176" y="35.5">Ullage</text><text x="226" y="35.5" text-anchor="end">6386</text><text x="244" y="35.5" text-anchor="end">6700</text><text x="263" y="35.5" text-anchor="end">314</text><text x="292" y="35.5" text-anchor="end">6.2</text>
+    <text x="176" y="40.5" style="fill:#1d3a2b;font-weight:700">Working volume</text><text x="226" y="40.5" text-anchor="end">1293</text><text x="244" y="40.5" text-anchor="end">6386</text><text x="263" y="40.5" text-anchor="end">5093</text><text x="292" y="40.5" text-anchor="end" style="fill:#1d3a2b;font-weight:700">100.0</text>
+    <text x="176" y="45.5">Submergence</text><text x="226" y="45.5" text-anchor="end">600</text><text x="244" y="45.5" text-anchor="end">1293</text><text x="263" y="45.5" text-anchor="end">693</text><text x="292" y="45.5" text-anchor="end">13.6</text>
+    <text x="176" y="50.5">Dead volume</text><text x="226" y="50.5" text-anchor="end">0</text><text x="244" y="50.5" text-anchor="end">600</text><text x="263" y="50.5" text-anchor="end">600</text><text x="292" y="50.5" text-anchor="end">11.8</text>
+  </g>
+  <g class="rule"><line x1="176" y1="32" x2="294" y2="32"/><line x1="176" y1="37" x2="294" y2="37"/><line x1="176" y1="42" x2="294" y2="42"/><line x1="176" y1="47" x2="294" y2="47"/></g>
+  <line x1="176" y1="52.3" x2="294" y2="52.3" stroke="#d6d3d1" stroke-width=".3"/>
+  <text x="176" y="56.5" class="v">Gross to top of tank</text><text x="292" y="56.5" class="v" text-anchor="end">141.4</text>
+
+  <circle cx="177" cy="68.3" r=".9" fill="#1d3a2b"/><text x="179.5" y="69.1" class="h">NOTES</text>
+  <text x="176" y="75" class="m">All dimensions in millimetres. Heights are above tank floor.</text>
+  <text x="176" y="78.4" class="m">Do not scale. Dimensions are internal.</text>
+  <text x="176" y="84" class="t">GRP sectional tank, insulated. Access hatch and ladder</text>
+  <text x="176" y="87.6" class="t">on roof by supplier.</text>
+</g>
+
+<!-- ============ SCHEDULE ============ -->
+<g>
+  <circle cx="307" cy="18.3" r=".9" fill="#1d3a2b"/><text x="309.5" y="19.1" class="h">CONNECTION SCHEDULE</text>
+  <g class="m" style="font-size:1.8px;letter-spacing:.15px;font-weight:700"><text x="314" y="25">SERVICE</text><text x="341" y="25" text-anchor="end">DN</text><text x="344" y="25">LOC</text><text x="365" y="25" text-anchor="end">HT / OFF</text><text x="374" y="25" text-anchor="end">ANGLE</text><text x="383" y="25" text-anchor="end">PROJ</text><text x="386" y="25">NOTES</text><text x="305" y="25">TAG</text></g>
+  <line x1="305" y1="26.5" x2="406" y2="26.5" stroke="#d6d3d1" stroke-width=".3"/>
+  <g class="t" style="font-size:2.3px">
+    <rect x="304.5" y="28.4" width="6.6" height="3.4" rx="1.7" class="pill"/><text x="307.8" y="30.85" class="tag" text-anchor="middle" style="font-size:1.9px">N1</text>
+    <text x="314" y="31">Inlet</text><text x="341" y="31" text-anchor="end">300</text><text x="344" y="31">Shell</text><text x="365" y="31" text-anchor="end">6550</text><text x="374" y="31" text-anchor="end">0°</text><text x="383" y="31" text-anchor="end">150</text>
+    <rect x="304.5" y="34.4" width="6.6" height="3.4" rx="1.7" class="pill"/><text x="307.8" y="36.85" class="tag" text-anchor="middle" style="font-size:1.9px">N2</text>
+    <text x="314" y="37">Outlet</text><text x="341" y="37" text-anchor="end">200</text><text x="344" y="37">Shell</text><text x="365" y="37" text-anchor="end">600</text><text x="374" y="37" text-anchor="end">180°</text><text x="383" y="37" text-anchor="end">150</text>
+    <rect x="304.5" y="40.4" width="6.6" height="3.4" rx="1.7" class="pill"/><text x="307.8" y="42.85" class="tag" text-anchor="middle" style="font-size:1.9px">N3</text>
+    <text x="314" y="43">Overflow</text><text x="341" y="43" text-anchor="end">300</text><text x="344" y="43">Shell</text><text x="365" y="43" text-anchor="end">6536</text><text x="374" y="43" text-anchor="end">30°</text><text x="383" y="43" text-anchor="end">150</text>
+    <rect x="304.5" y="46.4" width="6.6" height="3.4" rx="1.7" class="pill"/><text x="307.8" y="48.85" class="tag" text-anchor="middle" style="font-size:1.9px">N4</text>
+    <text x="314" y="49">Drain</text><text x="341" y="49" text-anchor="end">150</text><text x="344" y="49">Shell</text><text x="365" y="49" text-anchor="end">150</text><text x="374" y="49" text-anchor="end">270°</text><text x="383" y="49" text-anchor="end">150</text>
+    <rect x="304.5" y="52.4" width="6.6" height="3.4" rx="1.7" class="pill"/><text x="307.8" y="54.85" class="tag" text-anchor="middle" style="font-size:1.9px">N5</text>
+    <text x="314" y="55">Vent</text><text x="341" y="55" text-anchor="end">100</text><text x="344" y="55">Shell</text><text x="365" y="55" text-anchor="end">6950</text><text x="374" y="55" text-anchor="end">45°</text><text x="383" y="55" text-anchor="end">150</text><text x="386" y="55" class="m" style="font-size:2.1px">PN16 flange</text>
+    <rect x="304.5" y="58.4" width="6.6" height="3.4" rx="1.7" class="pill"/><text x="307.8" y="60.85" class="tag" text-anchor="middle" style="font-size:1.9px">N6</text>
+    <text x="314" y="61">Sump drain</text><text x="341" y="61" text-anchor="end">100</text><text x="344" y="61">Base</text><text x="365" y="61" text-anchor="end">1500</text><text x="374" y="61" text-anchor="end">135°</text><text x="383" y="61" text-anchor="end">200</text>
+  </g>
+  <g class="rule"><line x1="305" y1="33" x2="406" y2="33"/><line x1="305" y1="39" x2="406" y2="39"/><line x1="305" y1="45" x2="406" y2="45"/><line x1="305" y1="51" x2="406" y2="51"/><line x1="305" y1="57" x2="406" y2="57"/><line x1="305" y1="63" x2="406" y2="63"/></g>
+  <text x="305" y="68" class="m" style="font-size:1.9px">Heights to centreline above floor; base rows give offset from centre.</text>
+</g>
+
+<!-- ============ TITLE BLOCK ============ -->
+<g>
+  <rect x="300" y="226" width="110" height="9" fill="#1d3a2b"/>
+  <text x="355" y="231.6" text-anchor="middle" style="fill:#fff;font-size:2.35px;font-weight:700;letter-spacing:.15px">INDICATIVE – FOR QUOTATION ONLY – NOT FOR CONSTRUCTION</text>
+  <line x1="300" y1="226" x2="410" y2="226" stroke="#1c1917" stroke-width=".35"/>
+  <text x="304" y="239.5" class="h" style="font-size:1.8px">PROJECT</text><text x="304" y="243.4" class="v" style="font-size:2.9px">Example STW storm tank</text>
+  <line x1="300" y1="246" x2="410" y2="246" class="rule"/>
+  <text x="304" y="249.5" class="h" style="font-size:1.8px">TITLE</text><text x="304" y="253.4" class="t" style="font-size:2.7px">Tank general arrangement</text>
+  <line x1="300" y1="256" x2="410" y2="256" class="rule"/>
+  <text x="304" y="259.5" class="h" style="font-size:1.8px">PROJECT NO.</text><text x="304" y="263.2" class="t">P-1234</text>
+  <text x="340" y="259.5" class="h" style="font-size:1.8px">DRAWN</text><text x="340" y="263.2" class="t">H. Deason</text>
+  <text x="376" y="259.5" class="h" style="font-size:1.8px">DATE</text><text x="376" y="263.2" class="t">2026-12-16</text>
+  <line x1="300" y1="266" x2="410" y2="266" class="rule"/><line x1="336" y1="256" x2="336" y2="287" class="rule"/><line x1="372" y1="256" x2="372" y2="287" class="rule"/>
+  <text x="304" y="270" class="h" style="font-size:1.8px">REV</text><text x="304" y="276" class="v" style="font-size:4px;fill:#1d3a2b">P01</text>
+  <text x="340" y="270" class="h" style="font-size:1.8px">SCALE</text><text x="340" y="276" class="v" style="font-size:3.2px">1:50 @ A3</text>
+  <text x="376" y="270" class="h" style="font-size:1.8px">PROJECTION</text>
+  <path d="M378 273.5 V281.5 L386 279.5 V275.5 Z" fill="none" stroke="#1c1917" stroke-width=".3"/><circle cx="397" cy="277.5" r="4" fill="none" stroke="#1c1917" stroke-width=".3"/><circle cx="397" cy="277.5" r="2" fill="none" stroke="#1c1917" stroke-width=".3"/>
+  <line x1="376" y1="277.5" x2="403" y2="277.5" class="cl"/>
+  <text x="376" y="285" class="m" style="font-size:1.8px">Third angle</text>
+</g>
+</svg>
